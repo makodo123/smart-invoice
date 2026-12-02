@@ -139,3 +139,40 @@ export const drawStatus = (drawDate: Date, now: Date = new Date()): DrawStatus =
   if (sameDay) return 'today';
   return now < drawDate ? 'upcoming' : 'drawn';
 };
+
+/** Gmail 掃描時，期別結束後多收幾天的信（月底開立、隔天才寄到的發票） */
+export const SCAN_GRACE_DAYS = 2;
+
+export interface ScanRange {
+  /** Gmail 搜尋條件用（前後各多 5 天，實際範圍再由 minTimestamp / maxTimestamp 篩選） */
+  apiQueryAfter: string;
+  apiQueryBefore: string;
+  minTimestamp: number;
+  maxTimestamp: number;
+  /** 實際保留的收信日期範圍，例如「2026/07/01 ~ 2026/11/02」 */
+  label: string;
+}
+
+const toSlashDate = (d: Date) =>
+  `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+
+/** 依要掃描的期別算出收信日期範圍：期別第一天到最後一天再加 SCAN_GRACE_DAYS 天 */
+export const getScanRange = (list: WinningNumbers[]): ScanRange | null => {
+  const ranges = list.map(item => parsePeriod(item.period)).filter((r): r is PeriodRange => r !== null);
+  if (ranges.length === 0) return null;
+  const start = new Date(Math.min(...ranges.map(r => r.start.getTime())));
+  const end = new Date(Math.max(...ranges.map(r => r.end.getTime())));
+  const graceEnd = new Date(end);
+  graceEnd.setDate(graceEnd.getDate() + SCAN_GRACE_DAYS);
+  const apiAfter = new Date(start);
+  apiAfter.setDate(apiAfter.getDate() - 5);
+  const apiBefore = new Date(end);
+  apiBefore.setDate(apiBefore.getDate() + 5);
+  return {
+    apiQueryAfter: toSlashDate(apiAfter),
+    apiQueryBefore: toSlashDate(apiBefore),
+    minTimestamp: start.getTime(),
+    maxTimestamp: graceEnd.getTime(),
+    label: `${toSlashDate(start)} ~ ${toSlashDate(graceEnd)}`,
+  };
+};

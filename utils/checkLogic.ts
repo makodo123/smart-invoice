@@ -149,8 +149,16 @@ export const pickBestResult = (results: CheckResult[], now: Date = new Date()): 
 };
 
 /** 結果的簡短標籤（歷史紀錄、其他期別列表、連續掃描清單共用） */
+/** 發票日期晚於已公布的最新一期時，回傳它所屬的期別與開獎日（例如 115年 11~12月、1/25） */
+export const awaitingDrawOf = (date: Date, list: WinningNumbers[]): CheckResult['awaitingDraw'] => {
+  const newest = list[0] && parsePeriod(list[0].period);
+  if (!newest || date <= newest.end) return undefined;
+  const upcoming = periodOfDate(date);
+  return { period: upcoming.period, drawDate: formatMonthDay(upcoming.drawDate) };
+};
+
 export const resultLabel = (res: CheckResult): string => {
-  if (res.periodUnknown) return '期別不明';
+  if (res.periodUnknown) return res.awaitingDraw ? `屬於 ${res.awaitingDraw.period}，${res.awaitingDraw.drawDate} 開獎` : '期別不明';
   if (!res.isMatch) return '未中獎';
   if (res.isPartial) return '核對全碼';
   const name = res.prizeType.split(' ')[0];
@@ -174,15 +182,15 @@ export const checkAgainstPeriods = (
     const index = findPeriodIndexForDate(date, winningNumbersList);
     if (index >= 0) return [checkInvoice(num, winningNumbersList[index], index === 0)];
 
-    const newest = parsePeriod(winningNumbersList[0].period);
-    const notDrawnYet = Boolean(newest && date > newest.end);
+    const awaitingDraw = awaitingDrawOf(date, winningNumbersList);
     return [{
       isMatch: false,
       prizeType: PrizeType.None,
       amount: 0,
       periodUnknown: true,
-      description: notDrawnYet
-        ? `這張發票（${invoiceDate}）屬於 ${periodOfDate(date).period}，尚未開獎，將於 ${formatMonthDay(periodOfDate(date).drawDate)} 開獎。開獎後網站會自動幫這張發票重新對獎。`
+      awaitingDraw,
+      description: awaitingDraw
+        ? `這張發票（${invoiceDate}）屬於 ${awaitingDraw.period}，尚未開獎，將於 ${awaitingDraw.drawDate} 開獎。開獎後網站會自動幫這張發票重新對獎。`
         : `這張發票（${invoiceDate}）的期別不在目前的獎號資料中，可能已超過領獎期限。`,
     }];
   }

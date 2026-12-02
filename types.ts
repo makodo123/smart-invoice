@@ -29,6 +29,7 @@ export interface CheckResult {
   isPartial?: boolean; // if true, it means it matches suffix of Special/Grand but needs full check
   mayBeHigher?: boolean; // fewer than 8 digits entered and all of them match: a higher prize is still possible
   periodUnknown?: boolean; // the invoice period could not be determined, so it was not checked
+  awaitingDraw?: { period: string; drawDate: string }; // 發票屬於尚未開獎的期別，例如 { period: '115年 11~12月', drawDate: '1/25' }
 }
 
 export interface HistoryItem {
