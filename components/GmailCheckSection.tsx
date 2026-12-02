@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { WinningNumbers, CheckResult, PrizeType, HistoryItem } from '../types';
-import { checkInvoice, pickBestResult, resultLabel } from '../utils/checkLogic';
+import { awaitingDrawOf, checkInvoice, pickBestResult, resultLabel } from '../utils/checkLogic';
 import { addHistoryItems } from '../utils/storage';
 import { initTokenClient, requestAccessToken, revokeAccessToken, fetchInvoiceEmails, fetchMessageDetails, GmailMessage, GmailAuthError } from '../services/gmail';
 import { useOnline } from '../utils/useOnline';
-import { findCandidatePeriodIndexes, findPeriodIndexForDate, getComparePeriods, isClaimExpired, parseInvoiceDate, parsePeriod } from '../utils/period';
+import { findCandidatePeriodIndexes, findPeriodIndexForDate, getComparePeriods, getScanRange, isClaimExpired, parseInvoiceDate, SCAN_GRACE_DAYS } from '../utils/period';
 
 interface Props {
   winningNumbersList: WinningNumbers[];
@@ -98,61 +98,27 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     }
   };
 
-  /**
-   * Helper to parse "112年 09-10月" into strict Date objects for filtering
-   */
-  const getSearchRange = (list: WinningNumbers[]) => {
-    if (!list || list.length === 0) return null;
-
-    let minDate: Date | null = null;
-    let maxDate: Date | null = null;
-
-    list.forEach(item => {
-        const range = parsePeriod(item.period);
-        if (!range) return;
-        if (!minDate || range.start < minDate) minDate = range.start;
-        if (!maxDate || range.end > maxDate) maxDate = range.end;
-    });
-
-    if (minDate && maxDate) {
-        const minD = minDate as Date;
-        const maxD = maxDate as Date;
-
-        // For API Query (Add small buffer for query to be safe)
-        const apiAfter = new Date(minD);
-        apiAfter.setDate(apiAfter.getDate() - 5);
-        
-        const apiBefore = new Date(maxD);
-        apiBefore.setDate(apiBefore.getDate() + 5);
-
-        // Format to YYYY/MM/DD for API
-        const toStr = (d: Date) => `${d.getFullYear()}/${(d.getMonth()+1).toString().padStart(2, '0')}/${d.getDate().toString().padStart(2, '0')}`;
-        
-        return {
-            apiQueryAfter: toStr(apiAfter),
-            apiQueryBefore: toStr(apiBefore),
-            // Precise timestamps for client-side filtering
-            minTimestamp: minD.getTime(),
-            // Allow +2 days grace period in client filter for email delivery delays vs invoice date
-            maxTimestamp: maxD.getTime() + (2 * 24 * 60 * 60 * 1000), 
-            label: `${toStr(minD)} ~ ${toStr(maxD)}`
-        };
-    }
-    return null;
-  };
+  const getSearchRange = getScanRange;
 
   /**
    * 判斷一封信的發票要比對哪一期：
    * 1. 信件或附件中有「發票日期」→ 用發票日期決定期別
    * 2. 只有收信日期 → 交界處（次月前 3 天）前後兩期都比對
-   * 3. 都對不到 → 標示「期別不明」，不當作未中獎
+   * 3. 發票日期屬於尚未開獎的期別 → 標示所屬期別與開獎日
+   * 4. 都對不到 → 標示「期別不明」，不當作未中獎
    */
   const checkInvoiceForMessage = (parsedNumber: string, invoiceDate: string | undefined, emailTs: number, periods: WinningNumbers[]): CheckResult => {
     const date = parseInvoiceDate(invoiceDate);
     if (date) {
       const index = findPeriodIndexForDate(date, winningNumbersList);
       if (index >= 0) return checkInvoice(parsedNumber, winningNumbersList[index], index === 0);
-      return { isMatch: false, prizeType: PrizeType.None, amount: 0, periodUnknown: true, description: `發票日期 ${invoiceDate} 不在已開獎期別內` };
+      const awaitingDraw = awaitingDrawOf(date, winningNumbersList);
+      return {
+        isMatch: false, prizeType: PrizeType.None, amount: 0, periodUnknown: true, awaitingDraw,
+        description: awaitingDraw
+          ? `發票日期 ${invoiceDate}，屬於 ${awaitingDraw.period}，${awaitingDraw.drawDate} 開獎後再掃描一次即可對獎`
+          : `發票日期 ${invoiceDate} 不在已開獎期別內`,
+      };
     }
 
     const candidates = findCandidatePeriodIndexes(emailTs, periods).map(index => periods[index]);
@@ -476,7 +442,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
             
             {!isScanning && rangeInfo && (
                 <div className="mt-2 text-center text-xs text-gray-400">
-                    搜尋 {rangeInfo.label} 收到的信件；信中有發票日期時依發票日期對獎，否則依收信日期判斷期別
+                    搜尋 {rangeInfo.label} 收到的信件（期別結束後多收 {SCAN_GRACE_DAYS} 天，避免漏掉月底開立、隔天才寄到的發票）；信中有發票日期時依發票日期對獎，否則依收信日期判斷期別
                 </div>
             )}
             {!isScanning && scanProgress && (
@@ -548,7 +514,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         <div className="mt-8 animate-fade-in">
             <h4 className="font-bold text-gray-700 mb-3 flex items-center">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-gray-500"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-                本次掃描明細 (收信日期：{rangeInfo?.label})
+                本次掃描明細（收信日期：{rangeInfo?.label}，含期別結束後 {SCAN_GRACE_DAYS} 天寄到的信）
             </h4>
             <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden shadow-sm">
                 <div className="max-h-64 overflow-y-auto custom-scrollbar">

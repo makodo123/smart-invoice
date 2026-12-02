@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import { checkAgainstPeriods, checkInvoice, pickBestResult, resultLabel } from '../utils/checkLogic';
 import {
   drawStatus, findCandidatePeriodIndexes, findPeriodIndexForDate, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter,
-  parseInvoiceDate, periodOfDate,
+  getScanRange, parseInvoiceDate, periodOfDate,
 } from '../utils/period';
 import { parseTaiwanInvoiceQR } from '../utils/qrScanner';
 import { extractInvoiceDateFromText, extractInvoiceNumbersFromMessage } from '../services/gmail';
@@ -80,10 +80,34 @@ describe('依期別對獎', () => {
     expect(jul[0]).toMatchObject({ period: JUL_AUG.period, prizeType: PrizeType.First });
   });
 
-  test('發票期別尚未開獎時標示期別不明，並說明開獎日', () => {
+  test('發票期別尚未開獎時標示所屬期別與開獎日', () => {
     const r = checkAgainstPeriods('54348835', LIST, 0, '2026/09/10');
-    expect(r[0]).toMatchObject({ isMatch: false, periodUnknown: true });
+    expect(r[0]).toMatchObject({ isMatch: false, periodUnknown: true, awaitingDraw: { period: '115年 09~10月', drawDate: '11/25' } });
     expect(r[0].description).toContain('屬於 115年 09~10月，尚未開獎，將於 11/25 開獎');
+    expect(resultLabel(r[0])).toBe('屬於 115年 09~10月，11/25 開獎');
+  });
+
+  test('11~12 月期的發票在隔年 1/25 開獎', () => {
+    const [r] = checkAgainstPeriods('54348835', LIST, 0, '2026/11/01');
+    expect(resultLabel(r)).toBe('屬於 115年 11~12月，1/25 開獎');
+  });
+
+  test('比最舊一期還早的發票仍標示期別不明', () => {
+    const [r] = checkAgainstPeriods('54348835', LIST, 0, '2026/01/15');
+    expect(r.awaitingDraw).toBeUndefined();
+    expect(resultLabel(r)).toBe('期別不明');
+  });
+
+  test('Gmail 掃描範圍：標題寫出期別結束後多收的 2 天', () => {
+    const range = getScanRange([JUL_AUG, MAY_JUN])!;
+    expect(range.label).toBe('2026/05/01 ~ 2026/09/02');
+    expect(range.minTimestamp).toBe(new Date(2026, 4, 1).getTime());
+    // 9/2 當天收到的信也算在範圍內，9/3 就不算
+    expect(new Date(2026, 8, 2, 23, 59).getTime()).toBeLessThanOrEqual(range.maxTimestamp);
+    expect(new Date(2026, 8, 3, 0, 0).getTime()).toBeGreaterThan(range.maxTimestamp);
+    expect(range.apiQueryAfter).toBe('2026/04/26');
+    expect(range.apiQueryBefore).toBe('2026/09/05');
+    expect(getScanRange([])).toBeNull();
   });
 
   test('手動輸入比對選取的期別與前一期，各自回傳結果', () => {
