@@ -12,6 +12,11 @@ interface Props {
 }
 
 const CONFIGURED_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || '';
+/**
+ * 「開發者設定」（Client ID 輸入與 redirect_uri_mismatch 排除說明）是給網站管理者的。
+ * 正式版已內建 Client ID 時不顯示；本機開發或尚未設定 ID 時才顯示。
+ */
+const SHOW_DEV_SETTINGS = import.meta.env.DEV || !CONFIGURED_CLIENT_ID;
 const MAX_SCAN_MESSAGES = 200;
 const SCAN_CONCURRENCY = 5;
 
@@ -279,6 +284,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
           Gmail 自動對獎
         </h3>
         
+        {SHOW_DEV_SETTINGS && (
         <button
             onClick={() => { const next = !needsConfig; setNeedsConfig(next); setShowHelp(next); }}
             className={`flex items-center gap-1 text-xs px-2 py-1 rounded-full border transition-colors ${needsConfig ? 'bg-gray-100 text-gray-700 border-gray-300' : 'text-gray-400 border-transparent hover:text-gray-600'}`}
@@ -288,6 +294,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
             <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.1a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
             <span>開發者設定</span>
         </button>
+        )}
       </div>
 
       {notConfigured && !needsConfig && (
@@ -304,7 +311,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       )}
 
       {/* Troubleshooting Guide */}
-      {showHelp && (
+      {SHOW_DEV_SETTINGS && showHelp && (
         <div className="bg-blue-50 p-5 rounded-xl mb-6 text-sm text-blue-900 border border-blue-200 animate-fade-in">
             <h4 className="font-bold text-base mb-3 flex items-center">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -345,7 +352,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       )}
 
       {/* Config Panel */}
-      {needsConfig && (
+      {SHOW_DEV_SETTINGS && needsConfig && (
         <div className="bg-orange-50 p-4 rounded-xl mb-4 border border-orange-200 animate-fade-in">
            <h4 className="text-sm font-bold text-orange-800 mb-2">設定 Google Client ID</h4>
            <p className="text-xs text-orange-700 mb-2">請輸入 Web Application 類型的 Client ID。正式版請在 <code>.env.production</code>、本機開發請在 <code>.env.local</code> 設定 <code>VITE_GOOGLE_CLIENT_ID</code>。</p>
