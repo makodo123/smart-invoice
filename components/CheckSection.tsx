@@ -120,6 +120,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
         text: `新一期獎號已公布，已為 ${changed.length} 筆歷史紀錄重新對獎` +
           (winners.length > 0
             ? `，其中 ${winners.length} 張中獎或疑似中獎：${winners.slice(0, 3).map(item => `${item.number}（${resultLabel(item.result)}）`).join('、')}${winners.length > 3 ? ' 等' : ''}。`
+              // 只有末幾碼的紀錄要找出發票、輸入完整號碼，才知道實際獎項
+              + (winners.some(item => needsFullNumber(item.result)) ? '請找出這些發票，輸入完整 8 碼確認獎項。' : '')
             : '，皆未中獎。'),
       });
     }
@@ -737,9 +739,14 @@ const ClaimInfo: React.FC<{ result: CheckResult }> = ({ result }) => {
   const claim = result.period ? getClaimWindow(result.period) : null;
   const prize = estimateNetPrize(result.amount || 0);
   const taxed = !result.mayBeHigher && prize.net < prize.gross;
+  // 開獎後要等到次月 6 日才開始領獎，這之前去領會被退回
+  const notClaimableYet = Boolean(claim && new Date() < claim.claimStart);
   return (
     <div className="mt-4 bg-white/90 text-gray-700 rounded-lg p-3 text-left text-sm space-y-1">
       <div className="font-bold text-gray-800">領獎方式</div>
+      {claim && notClaimableYet && (
+        <p className="font-bold text-amber-700">⏳ {formatShortDate(claim.claimStart)} 起才能領獎，現在還不能去領。</p>
+      )}
       {taxed && (
         <p>
           預估實拿 <span className="font-bold">{prize.net.toLocaleString()}</span> 元

@@ -355,3 +355,32 @@ describe('獎號載入中', () => {
     expect(screen.queryByText(/正在載入中獎號碼/)).not.toBeInTheDocument();
   });
 });
+
+describe('還沒開始領獎', () => {
+  test('開獎後、領獎日之前中獎：提醒幾號起才能領', () => {
+    // 7–8 月期 9/25 開獎、10/6 起領獎
+    vi.setSystemTime(new Date(2026, 8, 30, 12, 0));
+    renderSection();
+    typeNumber('54348835');
+    expect(screen.getByText('🎉 恭喜中獎！')).toBeInTheDocument();
+    expect(screen.getByText('⏳ 115/10/6 起才能領獎，現在還不能去領。')).toBeInTheDocument();
+  });
+
+  test('已到領獎期間就不顯示', () => {
+    renderSection();
+    typeNumber('54348835');
+    expect(screen.queryByText(/起才能領獎/)).not.toBeInTheDocument();
+  });
+});
+
+describe('新一期開獎後的重新對獎提醒', () => {
+  test('只對中末幾碼時，提醒找出發票輸入完整號碼', () => {
+    // 9/10 輸入 835 時 7–8 月期還沒開獎，只比對了 5–6 月期
+    localStorage.setItem('invoice_history', JSON.stringify([{
+      id: 'before-draw', number: '835', timestamp: new Date(2026, 8, 10, 12, 0).getTime(), source: 'manual',
+      checkedPeriods: ['115年 05~06月'], result: checkInvoice('835', MAY_JUN),
+    }]));
+    renderSection();
+    expect(screen.getByRole('alert')).toHaveTextContent('其中 1 張中獎或疑似中獎：835（至少六獎）。請找出這些發票，輸入完整 8 碼確認獎項。');
+  });
+});
