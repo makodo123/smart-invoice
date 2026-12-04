@@ -9,6 +9,8 @@ vi.mock('../../services/gmail', () => {
   let onToken: ((token: string) => void) | null = null;
   return {
     GmailAuthError: class GmailAuthError extends Error {},
+    GoogleLoginUnavailableError: class GoogleLoginUnavailableError extends Error {},
+    GMAIL_SCOPE_MISSING_MESSAGE: '',
     initTokenClient: (_clientId: string, callback: (token: string) => void) => { onToken = callback; },
     requestAccessToken: () => onToken?.('test-token'),
     revokeAccessToken: async () => {},

@@ -2,7 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { WinningNumbers, CheckResult, PrizeType, HistoryItem } from '../types';
 import { awaitingDrawOf, checkInvoice, pickBestResult, resultLabel } from '../utils/checkLogic';
 import { addHistoryItems } from '../utils/storage';
-import { initTokenClient, requestAccessToken, revokeAccessToken, fetchInvoiceEmails, fetchMessageDetails, GmailMessage, GmailAuthError } from '../services/gmail';
+import {
+  initTokenClient, requestAccessToken, revokeAccessToken, fetchInvoiceEmails, fetchMessageDetails, GmailMessage, GmailAuthError,
+  GoogleLoginUnavailableError, GMAIL_SCOPE_MISSING_MESSAGE, LoginFailure,
+} from '../services/gmail';
 import { useOnline } from '../utils/useOnline';
 import { findCandidatePeriodIndexes, findPeriodIndexForDate, getComparePeriods, getScanRange, isClaimExpired, parseInvoiceDate, SCAN_GRACE_DAYS } from '../utils/period';
 
@@ -18,6 +21,13 @@ const CONFIGURED_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || ''
  */
 const SHOW_DEV_SETTINGS = import.meta.env.DEV || !CONFIGURED_CLIENT_ID;
 const MAX_SCAN_MESSAGES = 200;
+
+const LOGIN_FAILURE_MESSAGES: Record<LoginFailure, string> = {
+  cancelled: '已取消 Gmail 授權。想自動對獎時，再按一次「連結 Gmail 並自動對獎」。',
+  popup_blocked: '登入視窗被瀏覽器擋住了。請允許這個網站開啟彈出式視窗，再按一次「連結 Gmail 並自動對獎」。',
+  scope_not_granted: GMAIL_SCOPE_MISSING_MESSAGE,
+  unknown: 'Google 登入沒有完成，請再按一次「連結 Gmail 並自動對獎」。',
+};
 const SCAN_CONCURRENCY = 5;
 
 const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) => {
@@ -48,15 +58,8 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     const finalId = CONFIGURED_CLIENT_ID || savedId || '';
     
     if (finalId) {
+      // 登入元件在按下「連結 Gmail」時才初始化（那時 Google 的 script 通常已載入完成）
       setClientId(finalId);
-      // Try to init immediately if we have an ID
-      try {
-        initTokenClient(finalId, (token) => {
-          setIsLoggedIn(true);
-        });
-      } catch (e) {
-        console.error("Auto-init failed", e);
-      }
     } else {
       // 一般使用者不需要看到 Client ID 設定；開發者可展開「開發者設定」
       setNotConfigured(true);
@@ -76,19 +79,31 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     }
 
     try {
-      // Re-init to be safe, then request
-      initTokenClient(clientId, (token) => {
-        setIsLoggedIn(true);
-        startScanning(); // Auto start scanning after login
-      });
+      initTokenClient(
+        clientId,
+        () => {
+          setNotice(null);
+          setIsLoggedIn(true);
+          startScanning(); // Auto start scanning after login
+        },
+        (reason) => setNotice(LOGIN_FAILURE_MESSAGES[reason]),
+      );
       requestAccessToken();
       setNeedsConfig(false);
       setShowHelp(false);
     } catch (e) {
-      setNotice("Google 登入初始化失敗，請確認 Client ID 格式正確，或參考設定教學。");
+      if (e instanceof GoogleLoginUnavailableError) {
+        setNotice('無法載入 Google 登入元件。請確認網路連線，或暫時關閉擋廣告／防追蹤外掛，重新整理網頁後再試。');
+        return;
+      }
       console.error(e);
-      setNeedsConfig(true);
-      setShowHelp(true);
+      if (SHOW_DEV_SETTINGS) {
+        setNotice('Google 登入初始化失敗，請確認 Client ID 格式正確，或參考設定教學。');
+        setNeedsConfig(true);
+        setShowHelp(true);
+      } else {
+        setNotice('Google 登入啟動失敗，請重新整理網頁後再試。');
+      }
     }
   };
 
@@ -256,7 +271,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       if (e instanceof GmailAuthError) {
         setIsLoggedIn(false);
         setScanProgress('');
-        setNotice('Gmail 授權已過期（約 1 小時），請按「連結 Gmail」重新授權後再掃描。');
+        setNotice(e.kind === 'scope' ? e.message : 'Gmail 授權已過期（約 1 小時），請按「連結 Gmail 並自動對獎」重新授權。');
       } else {
         setScanProgress(`發生錯誤：${e.message}`);
       }

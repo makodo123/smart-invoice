@@ -56,6 +56,13 @@ describe('獎號表', () => {
     expect(screen.getByText(/115\/10\/6 ～ 116\/1\/5/)).toBeInTheDocument();
   });
 
+  test('開獎後、領獎開始前：標示尚未開始，日期不重複', () => {
+    vi.setSystemTime(new Date(2026, 8, 30, 12, 0));
+    renderTable();
+    expect(screen.getByText('（尚未開始）')).toBeInTheDocument();
+    expect(screen.getAllByText(/115\/10\/6/)).toHaveLength(1);
+  });
+
   test('顯示特別獎、特獎與三組頭獎號碼', () => {
     renderTable();
     for (const number of ['89996565', '91098182', '54348835', '44991397', '06595111']) {

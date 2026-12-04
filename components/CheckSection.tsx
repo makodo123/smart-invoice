@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { WinningNumbers, CheckResult, PrizeType, HistoryItem, InvoiceData } from '../types';
-import { checkAgainstPeriods, pickBestResult, resultLabel } from '../utils/checkLogic';
+import { checkAgainstPeriods, pickBestResult, resultLabel, shortResultLabel } from '../utils/checkLogic';
 import { analyzeInvoice, hasGeminiApiKey, hasBuiltInGeminiApiKey, getGeminiApiKey, setUserGeminiApiKey } from '../services/gemini';
 import { compressImage } from '../utils/imageUtils';
 import { exportToCSV } from '../utils/export';
@@ -689,6 +689,9 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
                   <div className="flex flex-wrap items-center gap-x-2 mt-0.5 text-xs text-gray-400">
                     <span className="whitespace-nowrap">{formatHistoryTime(item.timestamp)}</span>
                     {item.result.period && <span className="whitespace-nowrap">· {item.result.period}</span>}
+                    {!item.result.period && item.result.awaitingDraw && (
+                      <span className="whitespace-nowrap">· {item.result.awaitingDraw.period}（尚未開獎）</span>
+                    )}
                   </div>
                   {item.recheckedAt && (
                     <span className="text-xs text-indigo-500 mt-0.5">新一期開獎後已重新對獎（{formatHistoryTime(item.recheckedAt)}）</span>
@@ -704,12 +707,12 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
                       {resultLabel(item.result)}
                     </span>
                   ) : (
-                    <span className="bg-gray-200 text-gray-500 px-3 py-1 rounded-full text-xs">{resultLabel(item.result)}</span>
+                    <span className="bg-gray-200 text-gray-500 px-3 py-1 rounded-full text-xs">{shortResultLabel(item.result)}</span>
                   )}
                   <button
                     type="button"
                     onClick={() => setHistory(removeHistoryItem(item.id))}
-                    className="text-gray-300 hover:text-red-500 p-1"
+                    className="w-9 h-9 -mr-2 flex items-center justify-center rounded-full text-gray-300 hover:text-red-500 hover:bg-gray-100"
                     aria-label={`刪除 ${item.number} 這筆紀錄`}
                     title="刪除這筆紀錄"
                   >

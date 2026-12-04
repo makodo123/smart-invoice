@@ -1,6 +1,6 @@
 import { WinningNumbers } from '../../types';
 
-/** 115 年三期真實開獎號碼（與 services/gemini.ts 的內建備援資料相同） */
+/** 115 年三期真實開獎號碼（取自 services/gemini.ts 的內建備援資料） */
 export const JUL_AUG: WinningNumbers = {
   period: '115年 07~08月',
   specialPrize: '89996565',

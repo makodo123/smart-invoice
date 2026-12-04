@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import CheckSection from '../../components/CheckSection';
-import { checkInvoice } from '../../utils/checkLogic';
+import { checkAgainstPeriods, checkInvoice } from '../../utils/checkLogic';
 import { LIST, MAY_JUN } from './fixtures';
 
 /** 輸入號碼（與使用者在輸入框打字相同，會觸發 onChange） */
@@ -153,6 +153,24 @@ describe('歷史紀錄', () => {
     fireEvent.click(screen.getByRole('button', { name: '刪除 000 這筆紀錄' }));
     expect(historyRows()).toHaveLength(1);
     expect(screen.queryByRole('button', { name: '刪除 000 這筆紀錄' })).not.toBeInTheDocument();
+  });
+
+  test('尚未開獎期別的發票：標籤只寫開獎日，期別寫在下一行，不會擠壓號碼', () => {
+    const [result] = checkAgainstPeriods('12345678', LIST, 0, '2026/11/20');
+    localStorage.setItem('invoice_history', JSON.stringify([
+      { id: 'u1', number: '12345678', timestamp: Date.now(), result, source: 'scan', invoiceDate: '2026/11/20' },
+    ]));
+    renderSection();
+    const [row] = historyRows();
+    expect(within(row).getByText('待 1/25 開獎')).toBeInTheDocument();
+    expect(within(row).getByText('· 115年 11~12月（尚未開獎）')).toBeInTheDocument();
+    expect(within(row).queryByText(/屬於/)).not.toBeInTheDocument();
+  });
+
+  test('刪除按鈕有足夠大的點擊範圍', () => {
+    renderSection();
+    addEntries('000');
+    expect(screen.getByRole('button', { name: '刪除 000 這筆紀錄' })).toHaveClass('w-9', 'h-9');
   });
 
   test('清除全部要按兩次確認，取消則保留', () => {

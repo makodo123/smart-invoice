@@ -57,6 +57,13 @@ const labels: PrizeLabel[] = ['特別獎', '特獎', '頭獎', '增開六獎'];
  */
 export const FALLBACK_WINNING_NUMBERS: WinningNumbers[] = [
   {
+    period: '115年 09~10月',
+    specialPrize: '97606522',
+    grandPrize: '76160702',
+    firstPrize: ['02096005', '28745017', '76740352'],
+    additionalSixthPrize: []
+  },
+  {
     period: '115年 07~08月',
     specialPrize: '89996565',
     grandPrize: '91098182',
@@ -75,13 +82,6 @@ export const FALLBACK_WINNING_NUMBERS: WinningNumbers[] = [
     specialPrize: '19531471',
     grandPrize: '85941329',
     firstPrize: ['07225810', '20231230', '83518781'],
-    additionalSixthPrize: []
-  },
-  {
-    period: '115年 01~02月',
-    specialPrize: '87510041',
-    grandPrize: '32220522',
-    firstPrize: ['21677046', '44662410', '31262513'],
     additionalSixthPrize: []
   }
 ];
@@ -245,6 +245,17 @@ export const fetchLatestWinningNumbers = async (forceRefresh = false): Promise<W
 export const hasGeminiApiKey = (): boolean => getGeminiApiKey().length > 0;
 
 /**
+ * 整理 AI 讀到的發票號碼：允許帶 2 碼英文字軌與空白、連字號（例如「AB-12345678」），
+ * 去掉後必須剛好 8 位數字，否則視為沒讀到。
+ */
+export const normalizeAiInvoiceNumber = (raw: unknown): { invoiceNumber: string; fullNumber?: string } | null => {
+  if (typeof raw !== 'string') return null;
+  const match = raw.toUpperCase().replace(/[\s\-－]/g, '').match(/^([A-Z]{2})?(\d{8})$/);
+  if (!match) return null;
+  return match[1] ? { invoiceNumber: match[2], fullNumber: match[1] + match[2] } : { invoiceNumber: match[2] };
+};
+
+/**
  * Analyzes an invoice image using Gemini Flash to extract structured data.
  */
 export const analyzeInvoice = async (base64Image: string, mimeType: string): Promise<InvoiceData | null> => {
@@ -273,7 +284,7 @@ export const analyzeInvoice = async (base64Image: string, mimeType: string): Pro
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            invoiceNumber: { type: Type.STRING, nullable: true, description: "8-digit invoice number only; null if not found" },
+            invoiceNumber: { type: Type.STRING, nullable: true, description: "Invoice number: 2-letter track prefix (if printed) followed by 8 digits, e.g. AB12345678; null if not found" },
             date: { type: Type.STRING, description: "Date in YYYY/MM/DD format" },
             amount: { type: Type.NUMBER, nullable: true, description: "Total amount; null if not found" },
             storeName: { type: Type.STRING, description: "Store name" }
@@ -287,11 +298,11 @@ export const analyzeInvoice = async (base64Image: string, mimeType: string): Pro
     if (!text) return null;
     
     const data = JSON.parse(text) as InvoiceData;
-    // Basic validation
-    if (!data.invoiceNumber || data.invoiceNumber.length !== 8) return null;
+    const number = normalizeAiInvoiceNumber(data.invoiceNumber);
+    if (!number) return null;
 
     // 找不到金額時用 0，與 QR Code 解析一致（畫面會顯示「無紀錄」）
-    return { ...data, amount: data.amount ?? 0 };
+    return { ...data, ...number, amount: data.amount ?? 0 };
 
   } catch (error) {
     console.error("Error analyzing invoice:", error);

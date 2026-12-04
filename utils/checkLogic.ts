@@ -165,6 +165,10 @@ export const resultLabel = (res: CheckResult): string => {
   return res.mayBeHigher ? `至少${name}` : name;
 };
 
+/** 版面窄的地方（歷史紀錄、連續掃描清單）用的短標籤；尚未開獎時只寫開獎日，期別另外顯示 */
+export const shortResultLabel = (res: CheckResult): string =>
+  res.periodUnknown && res.awaitingDraw ? `待 ${res.awaitingDraw.drawDate} 開獎` : resultLabel(res);
+
 /**
  * 依期別對獎。有發票日期（掃描）時只比對該張發票所屬的期別；
  * 只有號碼（手動輸入）時比對選取的期別與前一期，並各自列出結果。

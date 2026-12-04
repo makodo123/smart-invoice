@@ -84,7 +84,7 @@ const WinningTable: React.FC<Props> = ({ data, periods, selectedIndex, onSelectP
               <span className="font-bold">領獎期間：</span>
               {formatShortDate(claimWindow.claimStart)} ～ {formatShortDate(claimWindow.claimEnd)}
               {expired && <span className="ml-2 font-bold text-red-500">已過領獎期限</span>}
-              {notYetClaimable && <span className="ml-2">（{formatShortDate(claimWindow.claimStart)} 起開始領獎）</span>}
+              {notYetClaimable && <span className="ml-2">（尚未開始）</span>}
             </div>
           )}
           {/* Special Prize */}

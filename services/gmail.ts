@@ -17,12 +17,26 @@ export interface GmailMessage {
 }
 
 /** Gmail 授權過期或被撤銷（HTTP 401），需要重新登入 */
+/** expired：授權過期；scope：授權時沒有勾選讀取郵件的權限 */
 export class GmailAuthError extends Error {
-  constructor(message = 'Gmail 授權已過期，請重新連結 Gmail。') {
+  kind: 'expired' | 'scope';
+  constructor(message = 'Gmail 授權已過期，請重新連結 Gmail。', kind: 'expired' | 'scope' = 'expired') {
     super(message);
     this.name = 'GmailAuthError';
+    this.kind = kind;
   }
 }
+
+/** Google 登入元件（accounts.google.com 的 script）沒有載入：網路不穩、擋廣告外掛或網路封鎖 Google */
+export class GoogleLoginUnavailableError extends Error {
+  constructor() {
+    super('Google 登入元件尚未載入');
+    this.name = 'GoogleLoginUnavailableError';
+  }
+}
+
+export const GMAIL_SCOPE_MISSING_MESSAGE =
+  '授權時沒有勾選讀取 Gmail 郵件的權限，網站讀不到發票通知信。請再按一次「連結 Gmail 並自動對獎」，並在 Google 授權畫面勾選這個權限。';
 
 const gmailFetch = async (url: string): Promise<Response> => {
   if (!accessToken) throw new GmailAuthError();
@@ -30,6 +44,14 @@ const gmailFetch = async (url: string): Promise<Response> => {
   if (response.status === 401) {
     accessToken = null;
     throw new GmailAuthError();
+  }
+  if (response.status === 403) {
+    // 權限不足（授權時取消勾選讀取郵件）和用量限制都是 403，看錯誤內容區分
+    const body = await response.text().catch(() => '');
+    if (/insufficient|PERMISSION_DENIED/i.test(body)) {
+      accessToken = null;
+      throw new GmailAuthError(GMAIL_SCOPE_MISSING_MESSAGE, 'scope');
+    }
   }
   if (!response.ok) {
     // HTTP/2 回應沒有 statusText，所以一定要附上狀態碼
@@ -272,22 +294,43 @@ const extractPdfInvoices = async (messageId: string, payload: any): Promise<{ in
   return { invoices, errors, protectedCount, invoiceDate };
 };
 
+const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+
+/** cancelled：使用者關閉視窗或按取消；popup_blocked：瀏覽器擋下登入視窗；scope_not_granted：沒有勾選讀取郵件 */
+export type LoginFailure = 'cancelled' | 'popup_blocked' | 'scope_not_granted' | 'unknown';
+
 /**
- * Initialize the Google OAuth 2.0 Token Client
- * @param clientId The Google Cloud OAuth Client ID
- * @param callback Function to run after successful login
+ * 建立 Google OAuth 2.0 Token Client。
+ * Google 登入元件沒有載入時丟出 GoogleLoginUnavailableError。
  */
-export const initTokenClient = (clientId: string, callback: (token: string) => void) => {
-  if (!(window as any).google) return;
-  
-  tokenClient = google.accounts.oauth2.initTokenClient({
+export const initTokenClient = (
+  clientId: string,
+  callback: (token: string) => void,
+  onError?: (reason: LoginFailure) => void,
+) => {
+  const oauth2 = (window as any).google?.accounts?.oauth2;
+  if (!oauth2) throw new GoogleLoginUnavailableError();
+
+  tokenClient = oauth2.initTokenClient({
     client_id: clientId,
-    scope: 'https://www.googleapis.com/auth/gmail.readonly',
+    scope: GMAIL_SCOPE,
     callback: (response: any) => {
-      if (response.access_token) {
-        accessToken = response.access_token;
-        callback(response.access_token);
+      if (response?.error) {
+        onError?.(response.error === 'access_denied' ? 'cancelled' : 'unknown');
+        return;
       }
+      if (!response?.access_token) return;
+      // Google 授權畫面可以個別取消勾選權限，沒有讀取郵件的權限就無法對獎
+      if (typeof oauth2.hasGrantedAllScopes === 'function' && !oauth2.hasGrantedAllScopes(response, GMAIL_SCOPE)) {
+        onError?.('scope_not_granted');
+        return;
+      }
+      accessToken = response.access_token;
+      callback(response.access_token);
+    },
+    error_callback: (error: any) => {
+      const type = error?.type;
+      onError?.(type === 'popup_closed' ? 'cancelled' : type === 'popup_failed_to_open' ? 'popup_blocked' : 'unknown');
     },
   });
 };
