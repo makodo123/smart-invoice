@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'vitest';
-import { checkAgainstPeriods, checkInvoice, pickBestResult, resultLabel } from '../utils/checkLogic';
+import { checkAgainstPeriods, checkInvoice, pickBestResult, resultLabel, shortResultLabel } from '../utils/checkLogic';
+import { normalizeAiInvoiceNumber } from '../services/gemini';
 import {
   drawStatus, findCandidatePeriodIndexes, findPeriodIndexForDate, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter,
   getScanRange, parseInvoiceDate, periodOfDate,
@@ -90,6 +91,13 @@ describe('依期別對獎', () => {
   test('11~12 月期的發票在隔年 1/25 開獎', () => {
     const [r] = checkAgainstPeriods('54348835', LIST, 0, '2026/11/01');
     expect(resultLabel(r)).toBe('屬於 115年 11~12月，1/25 開獎');
+  });
+
+  test('版面窄的地方用短標籤：待開獎只寫開獎日，其他結果不變', () => {
+    const [undrawn] = checkAgainstPeriods('54348835', LIST, 0, '2026/11/01');
+    expect(shortResultLabel(undrawn)).toBe('待 1/25 開獎');
+    const [win] = checkAgainstPeriods('54348835', LIST, 0, '2026/07/02');
+    expect(shortResultLabel(win)).toBe(resultLabel(win));
   });
 
   test('比最舊一期還早的發票仍標示期別不明', () => {
@@ -420,5 +428,19 @@ describe('歷史紀錄上限', () => {
     const history = getHistory();
     expect(history).toHaveLength(300);
     expect(history.some(h => h.number === '835')).toBe(true);
+  });
+});
+
+describe('AI 圖片辨識的發票號碼', () => {
+  test('允許字軌、空白與連字號，保留完整號碼', () => {
+    expect(normalizeAiInvoiceNumber('AB-12345678')).toEqual({ invoiceNumber: '12345678', fullNumber: 'AB12345678' });
+    expect(normalizeAiInvoiceNumber('ab 1234 5678')).toEqual({ invoiceNumber: '12345678', fullNumber: 'AB12345678' });
+    expect(normalizeAiInvoiceNumber('12345678')).toEqual({ invoiceNumber: '12345678' });
+  });
+
+  test('不是剛好 8 位數字就當作沒讀到', () => {
+    for (const raw of ['1234567', '123456789', 'ABC12345678', '2026/11/20', '', null, undefined, 12345678]) {
+      expect(normalizeAiInvoiceNumber(raw)).toBeNull();
+    }
   });
 });

@@ -20,6 +20,7 @@ const renderGmail = async (clientId: string, dev = true) => {
 afterEach(() => {
   cleanup();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   localStorage.clear();
   setOnline(true);
 });
@@ -80,5 +81,30 @@ describe('Gmail 對獎畫面', () => {
     });
     expect(screen.queryByText(/目前離線/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '連結 Gmail 並自動對獎' })).toBeEnabled();
+  });
+
+  test('Google 登入元件載入失敗：提示檢查網路或擋廣告外掛，不叫使用者改 Client ID', async () => {
+    await renderGmail('test-client.apps.googleusercontent.com', false);
+    fireEvent.click(screen.getByRole('button', { name: '連結 Gmail 並自動對獎' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/無法載入 Google 登入元件.*擋廣告/);
+    expect(screen.queryByText(/Client ID/)).not.toBeInTheDocument();
+  });
+
+  test('授權時沒有勾選讀取郵件、或按取消：說明原因與下一步', async () => {
+    let config: { callback: (r: any) => void; error_callback: (e: any) => void } | null = null;
+    vi.stubGlobal('google', {
+      accounts: { oauth2: {
+        initTokenClient: (c: typeof config) => { config = c; return { requestAccessToken: () => {} }; },
+        hasGrantedAllScopes: () => false,
+      } },
+    });
+    await renderGmail('test-client.apps.googleusercontent.com', false);
+    fireEvent.click(screen.getByRole('button', { name: '連結 Gmail 並自動對獎' }));
+    act(() => config!.callback({ access_token: 'tok' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/沒有勾選讀取 Gmail 郵件的權限/);
+    expect(screen.getByRole('button', { name: '連結 Gmail 並自動對獎' })).toBeInTheDocument();
+
+    act(() => config!.error_callback({ type: 'popup_closed' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('已取消 Gmail 授權');
   });
 });

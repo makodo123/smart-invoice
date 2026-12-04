@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { parseTaiwanInvoiceQR, decodeQRFromImage } from '../utils/qrScanner';
 import { CheckResult, InvoiceData } from '../types';
-import { resultLabel } from '../utils/checkLogic';
+import { resultLabel, shortResultLabel } from '../utils/checkLogic';
 
 interface Props {
   isOpen: boolean;
@@ -345,7 +345,7 @@ export const QrScannerModal: React.FC<Props> = ({
                   <li key={item.data.fullNumber || item.data.invoiceNumber} className="flex justify-between text-sm">
                     <span className="font-mono text-gray-200">{item.data.fullNumber || item.data.invoiceNumber}</span>
                     <span className={item.result?.isMatch ? 'text-amber-300 font-bold' : 'text-gray-500'}>
-                      {item.result ? resultLabel(item.result) : '—'}
+                      {item.result ? shortResultLabel(item.result) : '—'}
                     </span>
                   </li>
                 ))}
