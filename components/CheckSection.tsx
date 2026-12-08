@@ -10,7 +10,7 @@ import {
 } from '../utils/storage';
 import { estimateNetPrize, OFFICIAL_CLAIM_INFO_URL } from '../utils/prize';
 import { recheckHistory } from '../utils/historyRecheck';
-import { decodeQRFromImage, parseTaiwanInvoiceQR } from '../utils/qrScanner';
+import { decodeQRFromImage, NOT_INVOICE_QR_HINT, parseTaiwanInvoiceQR } from '../utils/qrScanner';
 import { drawStatus, formatMonthDay, formatShortDate, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter } from '../utils/period';
 import { QrScannerModal } from './QrScannerModal';
 
@@ -326,6 +326,9 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
           return;
         } else if (parsed?.isRightSide) {
           setNotice({ tone: 'warn', text: '偵測到電子發票右側明細條碼，請拍攝「左側」主要 QR Code 進行對獎。' });
+          return;
+        } else if (!parsed && !hasApiKey) {
+          setNotice({ tone: 'warn', text: `${NOT_INVOICE_QR_HINT}也可以直接輸入號碼。` });
           return;
         }
       }

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { parseTaiwanInvoiceQR, decodeQRFromImage } from '../utils/qrScanner';
+import { parseTaiwanInvoiceQR, decodeQRFromImage, NOT_INVOICE_QR_HINT } from '../utils/qrScanner';
 import { CheckResult, InvoiceData } from '../types';
 import { resultLabel, shortResultLabel } from '../utils/checkLogic';
 
@@ -192,6 +192,9 @@ export const QrScannerModal: React.FC<Props> = ({
             setHint({ text: '⚠️ 偵測到右側商品明細，請對準「左側」QR Code', tone: 'warn' });
           } else if (parsed?.data && parsed.data.invoiceNumber) {
             if (handleInvoice(parsed.data)) return;
+          } else if (!parsed) {
+            // 同一句提示不重複設定，避免每次解碼都重新繪製畫面
+            setHint(prev => (prev.text === NOT_INVOICE_QR_HINT ? prev : { text: NOT_INVOICE_QR_HINT, tone: 'warn' }));
           }
         }
       }
@@ -238,6 +241,9 @@ export const QrScannerModal: React.FC<Props> = ({
         } else if (parsed?.isRightSide) {
           setHint({ text: '這張照片辨識到的是「右側」明細 QR Code，請改拍包含「左側」QR Code 的照片。', tone: 'warn' });
           return;
+        } else if (!parsed && !hasApiKey) {
+          setHint({ text: NOT_INVOICE_QR_HINT, tone: 'warn' });
+          return;
         }
       }
 
@@ -273,7 +279,7 @@ export const QrScannerModal: React.FC<Props> = ({
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-800 text-white">
           <div className="flex items-center space-x-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-green-500 animate-pulse"></span>
+            <span className={`w-2.5 h-2.5 rounded-full ${cameraError ? 'bg-gray-500' : 'bg-green-500 animate-pulse'}`} aria-hidden="true"></span>
             <h3 className="font-bold text-lg">掃描電子發票 QR Code</h3>
           </div>
           <button

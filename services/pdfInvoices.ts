@@ -1,5 +1,5 @@
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { extractInvoiceDateFromText, extractInvoiceNumbersFromText, type InvoiceNumber } from './gmail.ts';
+import { extractInvoiceDateFromText, findInvoiceNumbers, pickInvoiceNumbers, type InvoiceNumber, type InvoiceNumberMatches } from './gmail.ts';
 
 GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/legacy/build/pdf.worker.min.mjs', import.meta.url).toString();
 
@@ -21,7 +21,7 @@ export const extractInvoicesFromPdf = async (bytes: Uint8Array): Promise<PdfInvo
     if ((error as { name?: string })?.name === 'PasswordException') return { invoices: [], passwordProtected: true };
     throw error;
   }
-  const invoices: InvoiceNumber[] = [];
+  const found: InvoiceNumberMatches[] = [];
   let invoiceDate: string | undefined;
   try {
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
@@ -40,12 +40,13 @@ export const extractInvoicesFromPdf = async (bytes: Uint8Array): Promise<PdfInvo
         previousEnd = x + item.width;
         previousY = y;
       }
-      invoices.push(...extractInvoiceNumbersFromText(layoutText));
+      found.push(findInvoiceNumbers(layoutText));
       invoiceDate ??= extractInvoiceDateFromText(layoutText);
-      invoices.push(...extractInvoiceNumbersFromText(pieces.map(item => item.str).join(' ')));
+      found.push(findInvoiceNumbers(pieces.map(item => item.str).join(' ')));
     }
   } finally {
     await task.destroy();
   }
-  return { invoices: [...new Map(invoices.map(invoice => [invoice.fullNumber, invoice])).values()], invoiceDate };
+  const invoices: InvoiceNumber[] = pickInvoiceNumbers(found);
+  return { invoices, invoiceDate };
 };
