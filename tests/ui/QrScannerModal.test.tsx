@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { QrScannerModal } from '../../components/QrScannerModal';
+import * as qrScanner from '../../utils/qrScanner';
 
 const renderModal = (isOpen = true) => {
   const onClose = vi.fn();
@@ -58,5 +59,23 @@ describe('QR Code 掃描視窗', () => {
     fireEvent.click(screen.getByRole('button', { name: '關閉掃描視窗' }));
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  test('相機無法使用時，標題旁的指示燈不再閃爍', async () => {
+    renderModal();
+    await screen.findByText(/無法存取相機/);
+    const dot = screen.getByRole('heading', { name: '掃描電子發票 QR Code' }).previousElementSibling;
+    expect(dot).toHaveClass('bg-gray-500');
+    expect(dot).not.toHaveClass('animate-pulse');
+  });
+
+  test('照片裡是其他 QR Code（例如 LINE 官方帳號）：提示不是電子發票，不記錄', async () => {
+    vi.spyOn(qrScanner, 'decodeQRFromImage').mockResolvedValue('https://line.me/R/ti/p/ab12345678');
+    const onScanSuccess = vi.fn(() => null);
+    render(<QrScannerModal isOpen onClose={() => {}} onScanSuccess={onScanSuccess} hasApiKey={false} />);
+    const input = document.querySelector('input[type=file]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['x'], 'qr.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('這不是電子發票的 QR Code'));
+    expect(onScanSuccess).not.toHaveBeenCalled();
   });
 });

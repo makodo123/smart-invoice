@@ -1,4 +1,5 @@
 import { WinningNumbers, InvoiceData } from '../types';
+import { parsePeriod } from '../utils/period';
 
 const GEMINI_KEY_STORAGE = 'gemini_api_key';
 
@@ -171,6 +172,16 @@ const parseWinningNumbersFeed = (xmlText: string): WinningNumbers[] => {
   return results;
 };
 
+/** 第一份獎號回來後，最多再等其他來源多久（毫秒） */
+const NEWER_SOURCE_WAIT_MS = 1500;
+
+const latestPeriodEnd = (data: WinningNumbers[]): number =>
+  Math.max(...data.map(item => parsePeriod(item.period)?.end.getTime() ?? 0));
+
+/** 多個來源都回傳時，採用最新一期最新的那份；一樣新就用最先回來的 */
+export const pickNewestFeed = (list: WinningNumbers[][]): WinningNumbers[] =>
+  list.reduce((best, data) => (latestPeriodEnd(data) > latestPeriodEnd(best) ? data : best));
+
 /** 讀取先前下載的獎號（不論是否過期），讓畫面在連線更新前先能使用 */
 export const getCachedWinningNumbers = (): { data: WinningNumbers[]; fetchedAt: number | null } | null => {
   try {
@@ -217,16 +228,26 @@ export const fetchLatestWinningNumbers = async (forceRefresh = false): Promise<W
     TARGET_URL,
   ];
 
-  // 同時向所有來源發出請求，採用最先回傳有效資料的一個，避免逐一等待逾時
+  // 同時向所有來源發出請求。網站附帶的 invoice.xml 只在重新部署時更新，開獎後可能比 GitHub 上的舊，
+  // 所以第一份有效資料回來後，再等其他來源一下，採用期別最新的一份。
+  const received: WinningNumbers[][] = [];
+  const requests = sourceUrls.map(async (url) => {
+    try {
+      const data = parseWinningNumbersFeed(await fetchText(url));
+      received.push(data);
+      return data;
+    } catch (e) {
+      console.warn(`Source ${url} failed`, e);
+      throw e;
+    }
+  });
   try {
-    const results = await Promise.any(sourceUrls.map(async (url) => {
-      try {
-        return parseWinningNumbersFeed(await fetchText(url));
-      } catch (e) {
-        console.warn(`Source ${url} failed`, e);
-        throw e;
-      }
-    }));
+    await Promise.any(requests);
+    await Promise.race([
+      Promise.allSettled(requests),
+      new Promise(resolve => window.setTimeout(resolve, NEWER_SOURCE_WAIT_MS)),
+    ]);
+    const results = pickNewestFeed(received);
     const fetchedAt = Date.now();
     localStorage.setItem(CACHE_KEY, JSON.stringify({ timestamp: fetchedAt, data: results }));
     return { data: results, source: 'live', fetchedAt };

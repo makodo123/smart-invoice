@@ -95,28 +95,47 @@ const decodeBase64UrlBytes = (data: string): Uint8Array => {
   return Uint8Array.from(decoded, character => character.charCodeAt(0));
 };
 
-export const extractInvoiceNumbersFromText = (text: string): InvoiceNumber[] => {
-  if (!text) return [];
+/** labelled：緊接在「發票號碼」標示後的號碼；loose：文字中所有「2 碼字軌＋8 碼數字」 */
+export interface InvoiceNumberMatches {
+  labelled: InvoiceNumber[];
+  loose: InvoiceNumber[];
+}
+
+export const findInvoiceNumbers = (text: string): InvoiceNumberMatches => {
+  const result: InvoiceNumberMatches = { labelled: [], loose: [] };
+  if (!text) return result;
   const normalized = text.toUpperCase().replace(/&NBSP;|&#160;/g, ' ');
-  const matches: InvoiceNumber[] = [];
-  const seen = new Set<string>();
-  const add = (letters: string, digits: string) => {
-    const fullNumber = letters + digits;
-    if (seen.has(fullNumber)) return;
-    seen.add(fullNumber);
-    matches.push({ parsedNumber: digits, fullNumber });
-  };
 
   // Accept a number without its prefix only when it follows an invoice label.
-  for (const match of normalized.matchAll(/(?:\u96fb\u5b50)?\u767c\u7968(?:\u5b57\u8ecc)?\u865f\u78bc\s*[:\uff1a]?\s*(?:([A-Z]{2})\s*[-\uff0d]?\s*)?(\d{8})(?!\d)/g)) {
-    add(match[1] || '', match[2]);
+  for (const match of normalized.matchAll(/(?:電子)?發票(?:字軌)?號碼\s*[:：]?\s*(?:([A-Z]{2})\s*[-－]?\s*)?(\d{8})(?!\d)/g)) {
+    result.labelled.push({ parsedNumber: match[2], fullNumber: (match[1] || '') + match[2] });
   }
   // Collect every full number, including a second invoice in the same email.
-  for (const match of normalized.matchAll(/(?<![A-Z0-9])([A-Z]{2})\s*[-\uff0d]?\s*(\d{8})(?!\d)/g)) {
-    add(match[1], match[2]);
+  for (const match of normalized.matchAll(/(?<![A-Z0-9])([A-Z]{2})\s*[-－]?\s*(\d{8})(?!\d)/g)) {
+    result.loose.push({ parsedNumber: match[2], fullNumber: match[1] + match[2] });
   }
-  return matches;
+  return result;
 };
+
+const dedupeInvoices = (list: InvoiceNumber[]): InvoiceNumber[] =>
+  [...new Map(list.map(invoice => [invoice.fullNumber, invoice])).values()];
+
+/**
+ * 有標示「發票號碼」的號碼時只採用這些，避免把訂單編號等「英文＋8 碼數字」當成發票；
+ * 完全沒有標示時（例如 Google Payments 只在附件檔名寫號碼），才採用所有「字軌＋8 碼」。
+ */
+export const pickInvoiceNumbers = (found: InvoiceNumberMatches[]): InvoiceNumber[] => {
+  const loose = found.flatMap(item => item.loose);
+  const labelled = found.flatMap(item => item.labelled).map(invoice =>
+    invoice.fullNumber === invoice.parsedNumber
+      // 標示後只有 8 碼數字時，從同一封信找回它的字軌
+      ? loose.find(candidate => candidate.parsedNumber === invoice.parsedNumber) ?? invoice
+      : invoice
+  );
+  return dedupeInvoices(labelled.length > 0 ? labelled : loose);
+};
+
+export const extractInvoiceNumbersFromText = (text: string): InvoiceNumber[] => pickInvoiceNumbers([findInvoiceNumbers(text)]);
 
 const toInvoiceDate = (match: RegExpMatchArray | null): string | undefined => {
   if (!match) return undefined;
@@ -184,16 +203,16 @@ const getFilenameCandidates = (part: any): string[] => {
   return candidates.filter(Boolean);
 };
 
-const extractInvoicesFromPayloadFilenames = (payload: any): InvoiceNumber[] => {
+const findInvoicesInPayloadFilenames = (payload: any): InvoiceNumberMatches[] => {
   if (!payload) return [];
-  const matches: InvoiceNumber[] = [];
+  const matches: InvoiceNumberMatches[] = [];
   const stack: any[] = [payload];
   while (stack.length > 0) {
     const part = stack.pop();
     if (!part) continue;
     if (Array.isArray(part.parts)) stack.push(...part.parts);
     for (const name of getFilenameCandidates(part)) {
-      matches.push(...extractInvoiceNumbersFromText(name));
+      matches.push(findInvoiceNumbers(name));
     }
   }
   return matches;
@@ -216,9 +235,9 @@ const getPayloadTexts = (payload: any): string[] => {
   return texts;
 };
 
-const extractInvoicesFromPayloadText = (payload: any): InvoiceNumber[] => {
+const findInvoicesInPayloadText = (payload: any): InvoiceNumberMatches[] => {
   if (!payload) return [];
-  const matches: InvoiceNumber[] = [];
+  const matches: InvoiceNumberMatches[] = [];
   const stack: any[] = [payload];
   while (stack.length > 0) {
     const part = stack.pop();
@@ -228,21 +247,19 @@ const extractInvoicesFromPayloadText = (payload: any): InvoiceNumber[] => {
     const data = part.body?.data;
     if (data && (mimeType.startsWith('text/plain') || mimeType.startsWith('text/html'))) {
       const decoded = decodeBase64Url(data);
-      matches.push(...extractInvoiceNumbersFromText(decoded.replace(/<[^>]*>/g, ' ')));
+      matches.push(findInvoiceNumbers(decoded.replace(/<[^>]*>/g, ' ')));
     }
   }
   return matches;
 };
 
-export const extractInvoiceNumbersFromMessage = (subject: string, snippet: string, payload: any): InvoiceNumber[] => {
-  const all = [
-    ...extractInvoicesFromPayloadText(payload),
-    ...extractInvoicesFromPayloadFilenames(payload),
-    ...extractInvoiceNumbersFromText(subject),
-    ...extractInvoiceNumbersFromText(snippet),
-  ];
-  return [...new Map(all.map(invoice => [invoice.fullNumber, invoice])).values()];
-};
+export const extractInvoiceNumbersFromMessage = (subject: string, snippet: string, payload: any): InvoiceNumber[] =>
+  pickInvoiceNumbers([
+    ...findInvoicesInPayloadText(payload),
+    ...findInvoicesInPayloadFilenames(payload),
+    findInvoiceNumbers(subject),
+    findInvoiceNumbers(snippet),
+  ]);
 
 const getPdfParts = (payload: any): any[] => {
   if (!payload) return [];

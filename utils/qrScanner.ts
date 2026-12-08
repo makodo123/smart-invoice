@@ -9,8 +9,11 @@ export interface QRInvoiceResult {
   errorMessage?: string;
 }
 
+/** 掃到 QR Code 但不是電子發票（例如會員、LINE 官方帳號、優惠券）時的提示 */
+export const NOT_INVOICE_QR_HINT = '這不是電子發票的 QR Code，請對準發票「左側」QR Code。';
+
 /**
- * 解析台灣電子發票 QR Code
+ * 解析台灣電子發票 QR Code；不是電子發票時回傳 null
  */
 export const parseTaiwanInvoiceQR = (text: string): { data?: InvoiceData; isRightSide?: boolean } | null => {
   if (!text) return null;
@@ -42,8 +45,9 @@ export const parseTaiwanInvoiceQR = (text: string): { data?: InvoiceData; isRigh
     };
   }
 
-  // 寬鬆解析：2 碼英文字軌 + 8 碼數字
-  const looseMatch = raw.match(/([A-Za-z]{2})(\d{8})/);
+  // 整段內容只有發票號碼（2 碼字軌＋8 碼數字，可有連字號）。
+  // 不在較長的內容中找號碼：交易明細上的會員、LINE、優惠券 QR Code 網址也可能含「英文＋8 碼數字」。
+  const looseMatch = raw.match(/^([A-Za-z]{2})[-\s]?(\d{8})$/);
   if (looseMatch) {
     return {
       data: {

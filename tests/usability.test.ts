@@ -218,6 +218,31 @@ describe('QR Code 與 Gmail 解析', () => {
     expect(parsed).toMatchObject({ invoiceNumber: '12345678', fullNumber: 'AB12345678', date: '2026/07/05', amount: 110, sellerId: '24549210' });
   });
 
+  test('其他 QR Code（會員、LINE、優惠券網址）不當成發票；只有號碼的 QR Code 仍可用', () => {
+    expect(parseTaiwanInvoiceQR('https://line.me/R/ti/p/ab12345678')).toBeNull();
+    expect(parseTaiwanInvoiceQR('MEMBER:XY2026123456789')).toBeNull();
+    expect(parseTaiwanInvoiceQR('AB12345678')!.data).toMatchObject({ invoiceNumber: '12345678', fullNumber: 'AB12345678' });
+    expect(parseTaiwanInvoiceQR('ab-12345678')!.data).toMatchObject({ fullNumber: 'AB12345678' });
+    expect(parseTaiwanInvoiceQR('12345678')!.data).toMatchObject({ invoiceNumber: '12345678' });
+  });
+
+  const textPayload = (text: string) => ({ mimeType: 'text/plain', body: { data: Buffer.from(text).toString('base64url') } });
+
+  test('Gmail：有標示「發票號碼」時，不把訂單編號當成發票', () => {
+    const invoices = extractInvoiceNumbersFromMessage('訂單 MO12345678 出貨通知', '訂單編號：MO12345678', textPayload('訂單編號：MO12345678\n發票號碼：AB87654321'));
+    expect(invoices.map(item => item.fullNumber)).toEqual(['AB87654321']);
+  });
+
+  test('Gmail：標示後只有 8 碼數字時，從同一封信找回字軌', () => {
+    const invoices = extractInvoiceNumbersFromMessage('', '', textPayload('發票號碼：87654321\n電子發票 AB87654321 已開立'));
+    expect(invoices).toEqual([{ parsedNumber: '87654321', fullNumber: 'AB87654321' }]);
+  });
+
+  test('Gmail：完全沒有標示時，仍列出信中所有字軌號碼（一封信多張發票）', () => {
+    const invoices = extractInvoiceNumbersFromMessage('', '', textPayload('您本月的發票：AB12345678、CD87654321'));
+    expect(invoices.map(item => item.fullNumber)).toEqual(['AB12345678', 'CD87654321']);
+  });
+
   test('從信件內文找出發票日期', () => {
     expect(extractInvoiceDateFromText('發票號碼：AB-12345678 發票日期：2026/06/30')).toBe('2026/06/30');
     expect(extractInvoiceDateFromText('開立日期 115年07月01日')).toBe('2026/07/01');
