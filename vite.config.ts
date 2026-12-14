@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { buildCsp } from './csp';
 
 export default defineConfig(({ command, mode }) => {
     const env = loadEnv(mode, '.', '');
@@ -28,7 +29,17 @@ export default defineConfig(({ command, mode }) => {
         host: '0.0.0.0',
         proxy: proxyConfig,
       },
-      plugins: [react()],
+      plugins: [
+        react(),
+        {
+          // 正式版加上內容安全政策（見 csp.ts）；開發模式需要內嵌程式，不套用
+          name: 'content-security-policy',
+          apply: 'build',
+          transformIndexHtml: () => [
+            { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: buildCsp() }, injectTo: 'head-prepend' },
+          ],
+        },
+      ],
       define: {
         'process.env.API_KEY': JSON.stringify(geminiKey),
         'process.env.GEMINI_API_KEY': JSON.stringify(geminiKey)
