@@ -76,6 +76,13 @@ Client ID 是公開資訊，可以提交進 repo；保護它的是上面的 Auth
 
 Gmail 掃描只會在使用者按下授權與掃描後執行，使用 `gmail.readonly` 權限；存取權杖不會寫入磁碟。
 
+### 安全性
+
+- **內容安全政策（CSP）**：正式版頁面帶有 `Content-Security-Policy`（設定在 `csp.ts`，由 `vite.config.ts` 只在 `npm run build` 時加入；開發模式需要內嵌程式所以不套用）。只允許載入自己的程式與 Google 登入元件，資料只能送到獎號來源、Gmail、Google 登入與 Gemini；新增外部服務時要一併更新 `csp.ts`。
+- **PDF 讀取**：pdf.js 以 `isEvalSupported: false` 執行，不讓 PDF 內容觸發動態產生的程式碼。
+- **GitHub Actions**：外部 actions 以 commit 編號固定版本；`.github/dependabot.yml` 每月開 PR 更新 actions 與 npm 套件。
+- **金鑰**：正式版不打包 Gemini 金鑰；Google OAuth Client ID 是公開資訊，不使用 Client Secret。
+
 ### 測試
 
 ```bash

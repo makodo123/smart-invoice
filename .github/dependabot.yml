@@ -1,0 +1,15 @@
+# 每月檢查一次更新並開 PR：GitHub Actions 的固定版本（commit 編號）與 npm 套件
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    # 小版本與修補版本合成一個 PR，減少通知
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
