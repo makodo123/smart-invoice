@@ -30,7 +30,7 @@
 | 分類 | 技術 |
 |------|------|
 | 前端框架 | React 19 + TypeScript |
-| 建置工具 | Vite 6 |
+| 建置工具 | Vite 8 |
 | 樣式 | Tailwind CSS（建置時產生，不使用 CDN） |
 | AI 圖片辨識 | Gemini Vision API |
 | 獎號資料 | 財政部電子發票整合服務平台（官方 RSS）|
