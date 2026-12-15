@@ -12,8 +12,8 @@ export interface PdfInvoiceResult {
 
 /** Read selectable text from a PDF in the browser. No PDF bytes are uploaded. */
 export const extractInvoicesFromPdf = async (bytes: Uint8Array): Promise<PdfInvoiceResult> => {
-  // 不讓 PDF 內容觸發動態產生的程式碼（eval），多一層保護；也配合網站的內容安全政策
-  const task = getDocument({ data: bytes, isEvalSupported: false });
+  // pdfjs-dist 6 起已完全不用 eval 產生程式碼，不必再關閉；也配合網站的內容安全政策
+  const task = getDocument({ data: bytes });
   let document;
   try {
     document = await task.promise;
