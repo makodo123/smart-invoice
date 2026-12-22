@@ -5,7 +5,7 @@
  * - 獎號資料（invoice.xml）、Gmail、Gemini 等請求不經過這裡，離線時由程式改用 localStorage 的獎號。
  * 修改這個檔案時請更新 VERSION，瀏覽器才會換上新的 Service Worker。
  */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL_CACHE = `shell-${VERSION}`;
 const ASSET_CACHE = `assets-${VERSION}`;
 const MAX_ASSETS = 60;
@@ -13,6 +13,9 @@ const NAVIGATION_TIMEOUT_MS = 4000;
 
 const SCOPE = self.registration.scope; // 例如 https://makodo123.github.io/smart-invoice/
 const STATIC_FILES = ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
+
+/** 只有網站首頁算頁面；直接開啟 invoice.xml 等檔案時不能存成離線頁面 */
+const isPage = (url) => [SCOPE, `${SCOPE}index.html`].includes(url.origin + url.pathname);
 
 const isAssetRequest = (url) =>
   url.href.startsWith(`${SCOPE}assets/`) || STATIC_FILES.some((file) => url.href === `${SCOPE}${file}`);
@@ -85,7 +88,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (request.mode === 'navigate' && url.href.startsWith(SCOPE)) {
+  if (request.mode === 'navigate' && isPage(url)) {
     event.respondWith(handleNavigation(request));
   } else if (isAssetRequest(url)) {
     event.respondWith(handleAsset(request));
