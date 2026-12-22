@@ -99,7 +99,7 @@ const App: React.FC = () => {
       <main className="max-w-3xl mx-auto">
         <header className="text-center mb-8 pt-4">
           <h1 className="text-3xl md:text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-purple-600 mb-2">
-            統一發票智能對獎
+            統一發票智慧對獎
           </h1>
           <p className="text-gray-500 font-medium">輸入號碼 • 掃描 QR Code • Gmail 自動對獎</p>
         </header>
