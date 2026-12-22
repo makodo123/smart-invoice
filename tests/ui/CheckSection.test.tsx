@@ -89,13 +89,14 @@ describe('快速對獎畫面', () => {
     expect(screen.getByText('115年 07~08月、115年 05~06月 皆未中獎')).toBeInTheDocument();
   });
 
-  test('切到已過期的期別：中獎時改成灰色的「已過領獎期限」，說明截止日，不顯示領獎方式', () => {
-    renderSection(2);
-    typeNumber('07225810');
+  test('只剩過期的舊獎號（太久沒連線）：中獎時改成灰色的「已過領獎期限」，說明截止日，不顯示領獎方式', () => {
+    vi.setSystemTime(new Date(2027, 0, 10, 12, 0));
+    renderSection();
+    typeNumber('54348835');
     expect(screen.getByText('⌛ 已過領獎期限')).toBeInTheDocument();
     expect(screen.queryByText('🎉 恭喜中獎！')).not.toBeInTheDocument();
     expect(screen.getByText('對照：頭獎 (20萬)')).toBeInTheDocument();
-    expect(screen.getByText(/這期的領獎期限到 115\/9\/5 為止，已經不能領獎/)).toBeInTheDocument();
+    expect(screen.getByText(/這期的領獎期限到 116\/1\/5 為止，已經不能領獎/)).toBeInTheDocument();
     expect(screen.queryByText('領獎方式')).not.toBeInTheDocument();
   });
 
@@ -277,12 +278,21 @@ describe('連續對獎（預設開啟）', () => {
     expect(historyButton('835')).toBeInTheDocument();
   });
 
-  test('末 3 碼只和已過領獎期限的期別相同：不要求輸入完整號碼，直接打下一張', () => {
+  test('末 3 碼只和已過領獎期限的期別相同：視為未中獎，直接打下一張', () => {
     vi.setSystemTime(new Date(2026, 10, 10, 12, 0));
     renderSection();
     typeNumber('106');
     expect(pendingPrompt()).not.toBeInTheDocument();
-    expect(caption()).toHaveTextContent('末 3 碼 106：只和已過領獎期限的 115年 05~06月 相同・已記錄');
+    expect(caption()).toHaveTextContent('末 3 碼 106：未中獎・已記錄');
+    expect(screen.queryByText(/已過/)).not.toBeInTheDocument();
+  });
+
+  test('只剩過期的舊獎號時：末 3 碼相同也不要求輸入完整號碼', () => {
+    vi.setSystemTime(new Date(2027, 0, 10, 12, 0));
+    renderSection();
+    typeNumber('835');
+    expect(pendingPrompt()).not.toBeInTheDocument();
+    expect(caption()).toHaveTextContent('末 3 碼 835：只和已過領獎期限的 115年 07~08月 相同・已記錄');
     expect(screen.getByText('⌛ 已過領獎期限')).toBeInTheDocument();
     expect(input()).toHaveAttribute('placeholder', '輸入末 3 碼');
     expect(screen.getByText('至少六獎（已過期）')).toBeInTheDocument();
@@ -353,10 +363,11 @@ describe('尚未開獎的下一期', () => {
 });
 
 describe('已過領獎期限', () => {
-  test('比對說明標出已截止的期別', () => {
+  test('比對說明不列出已截止的期別；只剩一期時不提切換期別', () => {
     vi.setSystemTime(new Date(2026, 10, 7, 12, 0));
     renderSection();
-    expect(screen.getByText(/115年 07~08月 和 115年 05~06月（已過領獎期限）/)).toBeInTheDocument();
+    expect(screen.getByText(/輸入號碼會比對 115年 07~08月。掃描發票會自動選對期別/)).toBeInTheDocument();
+    expect(screen.queryByText(/05~06月/)).not.toBeInTheDocument();
   });
 
   test('歷史紀錄中已過期的中獎標示「已過期」', () => {

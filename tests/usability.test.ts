@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { checkAgainstPeriods, checkInvoice, pickBestResult, resultLabel, shortResultLabel } from '../utils/checkLogic';
 import { normalizeAiInvoiceNumber } from '../services/gemini';
 import {
-  drawStatus, findCandidatePeriodIndexes, findPeriodIndexForDate, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter,
+  drawStatus, findCandidatePeriodIndexes, findPeriodIndexForDate, getClaimablePeriods, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter,
   getScanRange, parseInvoiceDate, periodOfDate,
 } from '../utils/period';
 import { parseTaiwanInvoiceQR } from '../utils/qrScanner';
@@ -119,9 +119,29 @@ describe('依期別對獎', () => {
   });
 
   test('手動輸入比對選取的期別與前一期，各自回傳結果', () => {
-    expect(checkAgainstPeriods('835', LIST, 0).map(r => r.period)).toEqual([JUL_AUG.period, MAY_JUN.period]);
-    expect(checkAgainstPeriods('835', LIST, 2).map(r => r.period)).toEqual([MAR_APR.period]);
-    expect(getComparePeriods(LIST, 1)).toEqual([MAY_JUN, MAR_APR]);
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 7, 30) }); // 三期都還能領獎
+    try {
+      expect(checkAgainstPeriods('835', LIST, 0).map(r => r.period)).toEqual([JUL_AUG.period, MAY_JUN.period]);
+      expect(checkAgainstPeriods('835', LIST, 2).map(r => r.period)).toEqual([MAR_APR.period]);
+      expect(getComparePeriods(LIST, 1)).toEqual([MAY_JUN, MAR_APR]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('已過領獎期限的期別不列出、不比對；領獎最後一天仍列出', () => {
+    // 5–6 月期領到 11/5
+    expect(getClaimablePeriods(LIST, new Date(2026, 10, 5, 23, 0))).toEqual([JUL_AUG, MAY_JUN]);
+    expect(getClaimablePeriods(LIST, new Date(2026, 10, 6))).toEqual([JUL_AUG]);
+    expect(getComparePeriods(LIST, 0, new Date(2026, 10, 6))).toEqual([JUL_AUG]);
+    // 原本選取的期別過期後，改用還能領的最後一期
+    expect(getComparePeriods(LIST, 2, new Date(2026, 10, 5))).toEqual([MAY_JUN]);
+  });
+
+  test('只剩過期的舊獎號時保留最新一期，沒有獎號時回傳空清單', () => {
+    expect(getClaimablePeriods(LIST, new Date(2027, 5, 1))).toEqual([JUL_AUG]);
+    expect(getClaimablePeriods([])).toEqual([]);
+    expect(getComparePeriods([], 0)).toEqual([]);
   });
 
   test('pickBestResult：確定中獎優先於疑似中獎與未中獎', () => {

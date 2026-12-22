@@ -3,6 +3,7 @@ import WinningTable from './components/WinningTable';
 import CheckSection from './components/CheckSection';
 import GmailCheckSection from './components/GmailCheckSection';
 import { WinningNumbers } from './types';
+import { getClaimablePeriods } from './utils/period';
 import { fetchLatestWinningNumbers, getCachedWinningNumbers, hasGeminiApiKey, CACHE_DURATION, FALLBACK_WINNING_NUMBERS, WinningNumbersSource } from './services/gemini';
 
 /** 是否從手機主畫面開啟（已加到主畫面就不必再提示） */
@@ -91,8 +92,11 @@ const App: React.FC = () => {
     loadData(false);
   }, []);
 
-  const currentWinningNumbers = winningNumbersList.length > 0 ? winningNumbersList[selectedIndex] : null;
-  const periods = winningNumbersList.map(w => w.period);
+  // 已過領獎期限的期別不列出；完整清單仍傳給對獎區塊，掃描到舊發票時才能說明已過期
+  const claimableList = getClaimablePeriods(winningNumbersList);
+  const visibleIndex = Math.min(selectedIndex, Math.max(claimableList.length - 1, 0));
+  const currentWinningNumbers = claimableList[visibleIndex] ?? null;
+  const periods = claimableList.map(w => w.period);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-purple-50 p-4 md:p-8">
@@ -172,13 +176,13 @@ const App: React.FC = () => {
 
 
         {/* 最常用的對獎放最上面，手機上不用先捲過整張獎號表 */}
-        <CheckSection winningNumbersList={winningNumbersList} selectedIndex={selectedIndex} />
+        <CheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} />
 
         <div className="mt-6">
           <WinningTable 
             data={currentWinningNumbers} 
             periods={periods}
-            selectedIndex={selectedIndex}
+            selectedIndex={visibleIndex}
             onSelectPeriod={setSelectedIndex}
             loading={loading} 
             onRefresh={() => loadData(true)}
@@ -186,7 +190,7 @@ const App: React.FC = () => {
         </div>
 
         {/* Gmail Check */}
-        <GmailCheckSection winningNumbersList={winningNumbersList} selectedIndex={selectedIndex} />
+        <GmailCheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} />
         
         <footer className="text-center mt-12 text-gray-500 text-sm">
           <p>資料來源：財政部電子發票整合服務平台</p>

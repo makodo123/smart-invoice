@@ -61,11 +61,20 @@ export const findCandidatePeriodIndexes = (timestamp: number, list: WinningNumbe
     return timestamp >= range.start.getTime() && timestamp <= range.end.getTime() + graceDays * DAY_MS ? [index] : [];
   });
 
-/** 對獎期別：選取的期別與它的前一期 */
-export const getComparePeriods = (list: WinningNumbers[], selectedIndex: number): WinningNumbers[] => {
-  if (list.length === 0) return [];
-  const start = Math.min(Math.max(selectedIndex, 0), list.length - 1);
-  return list.slice(start, start + 2);
+/**
+ * 還能領獎的期別（含尚未開始領獎的），畫面上只列出這些。
+ * 全部都過期時（太久沒連線、只剩舊獎號）保留最新一期，並由畫面標示已過領獎期限。
+ */
+export const getClaimablePeriods = (list: WinningNumbers[], now: Date = new Date()): WinningNumbers[] => {
+  const claimable = list.filter(item => !isClaimExpired(item.period, now));
+  return claimable.length > 0 ? claimable : list.slice(0, 1);
+};
+
+/** 對獎期別：選取的期別與它的前一期；已過領獎期限的不比對 */
+export const getComparePeriods = (list: WinningNumbers[], selectedIndex: number, now: Date = new Date()): WinningNumbers[] => {
+  const claimable = getClaimablePeriods(list, now);
+  const start = Math.min(Math.max(selectedIndex, 0), Math.max(claimable.length - 1, 0));
+  return claimable.slice(start, start + 2);
 };
 
 export interface ClaimWindow {

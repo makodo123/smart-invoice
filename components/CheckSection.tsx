@@ -13,7 +13,7 @@ import {
 import { estimateNetPrize, OFFICIAL_CLAIM_INFO_URL } from '../utils/prize';
 import { recheckHistory } from '../utils/historyRecheck';
 import { decodeQRFromImage, NOT_INVOICE_QR_HINT, parseTaiwanInvoiceQR } from '../utils/qrScanner';
-import { drawStatus, formatMonthDay, formatShortDate, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter, parseInvoiceDate } from '../utils/period';
+import { drawStatus, formatMonthDay, formatShortDate, getClaimablePeriods, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter, parseInvoiceDate } from '../utils/period';
 import { QrScannerModal } from './QrScannerModal';
 
 interface Props {
@@ -417,7 +417,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
       </h2>
       {comparePeriods.length > 0 && (
         <p className="text-xs text-gray-500 mb-4">
-          輸入號碼會{comparePeriods.length > 1 ? '同時' : ''}比對 {comparePeriods.map(item => (isClaimExpired(item.period) ? `${item.period}（已過領獎期限）` : item.period)).join(' 和 ')}。可在下方獎號表切換期別；掃描發票會自動選對期別。
+          輸入號碼會{comparePeriods.length > 1 ? '同時' : ''}比對 {comparePeriods.map(item => (isClaimExpired(item.period) ? `${item.period}（已過領獎期限）` : item.period)).join(' 和 ')}。{getClaimablePeriods(winningNumbersList).length > 1 ? '可在下方獎號表切換期別；' : ''}掃描發票會自動選對期別。
         </p>
       )}
       {!isReady && (

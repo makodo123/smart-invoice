@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { LIST } from './fixtures';
 
+const mail = vi.hoisted(() => ({ receivedAt: 0 }));
+
 // 以假的 Gmail 連線取代真的 Google 登入與 API：登入後回傳一封 5–6 月期中頭獎的發票信
 vi.mock('../../services/gmail', () => {
   let onToken: ((token: string) => void) | null = null;
@@ -18,7 +20,7 @@ vi.mock('../../services/gmail', () => {
     fetchMessageDetails: async () => ({
       id: 'm1',
       snippet: '',
-      internalDate: String(new Date(2026, 5, 10, 12).getTime()),
+      internalDate: String(mail.receivedAt),
       subject: '電子發票開立通知',
       invoiceDate: '2026/06/10',
       invoices: [{ parsedNumber: '24121106', fullNumber: 'AB24121106' }],
@@ -40,6 +42,7 @@ const renderAndScan = async () => {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
+  mail.receivedAt = new Date(2026, 5, 10, 12).getTime();
 });
 
 afterEach(() => {
@@ -63,6 +66,8 @@ describe('Gmail 掃描結果', () => {
 
   test('已過領獎期限的中獎發票標示清楚，掃描摘要也提醒', async () => {
     vi.setSystemTime(new Date(2026, 10, 7, 12, 0));
+    // 5–6 月期已不在掃描範圍；7 月才寄到、但發票日期是 6 月的信仍可能出現
+    mail.receivedAt = new Date(2026, 6, 2, 12).getTime();
     await renderAndScan();
     expect(await screen.findByText('頭獎 (20萬)・已過領獎期限')).toBeInTheDocument();
     expect(screen.getByText('$200,000')).toHaveClass('line-through');

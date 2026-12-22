@@ -171,7 +171,7 @@ export const shortResultLabel = (res: CheckResult): string =>
 
 /**
  * 依期別對獎。有發票日期（掃描）時只比對該張發票所屬的期別；
- * 只有號碼（手動輸入）時比對選取的期別與前一期，並各自列出結果。
+ * 只有號碼（手動輸入）時比對選取的期別與前一期（不含已過領獎期限的），並各自列出結果。
  */
 export const checkAgainstPeriods = (
   num: string,

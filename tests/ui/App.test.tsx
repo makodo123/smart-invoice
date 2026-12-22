@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { checkAgainstPeriods } from '../../utils/checkLogic';
 import { LIST } from './fixtures';
 
 const fetchLatest = vi.fn();
@@ -26,6 +27,31 @@ afterEach(() => {
 });
 
 const returnToPage = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+describe('已過領獎期限的期別', () => {
+  const periodTabs = () => screen.getAllByRole('tab').map(tab => tab.textContent);
+
+  test('不列在期別頁籤；選取的期別過期後改選還能領的期別', async () => {
+    await act(async () => { render(<App />); });
+    expect(periodTabs()).toEqual(['115年 07~08月', '115年 05~06月']); // 3–4 月期領到 9/5
+    fireEvent.click(screen.getAllByRole('tab')[1]);
+    expect(screen.getByRole('heading', { name: '115年 05~06月' })).toBeInTheDocument();
+
+    vi.setSystemTime(new Date(2026, 10, 6, 8, 0));
+    fetchLatest.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5)); // 真實下載需要時間，畫面會先顯示更新中
+      return { data: LIST, source: 'live', fetchedAt: Date.now() };
+    });
+    await returnToPage();
+    await waitFor(() => expect(periodTabs()).toEqual(['115年 07~08月']));
+    expect(screen.getByRole('heading', { name: '115年 07~08月' })).toBeInTheDocument();
+  });
+
+  test('掃描到已過期的發票仍說明是哪一期', () => {
+    vi.setSystemTime(new Date(2026, 10, 6));
+    expect(checkAgainstPeriods('24121106', LIST, 0, '2026/06/10')[0].period).toBe('115年 05~06月');
+  });
+});
 
 describe('獎號自動更新', () => {
   test('切回網站：超過 1 小時沒更新才重新抓', async () => {
