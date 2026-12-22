@@ -148,7 +148,6 @@ export const pickBestResult = (results: CheckResult[], now: Date = new Date()): 
   return results.reduce((best, current) => (score(current) < score(best) ? current : best));
 };
 
-/** 結果的簡短標籤（歷史紀錄、其他期別列表、連續掃描清單共用） */
 /** 發票日期晚於已公布的最新一期時，回傳它所屬的期別與開獎日（例如 115年 11~12月、1/25） */
 export const awaitingDrawOf = (date: Date, list: WinningNumbers[]): CheckResult['awaitingDraw'] => {
   const newest = list[0] && parsePeriod(list[0].period);
@@ -157,6 +156,7 @@ export const awaitingDrawOf = (date: Date, list: WinningNumbers[]): CheckResult[
   return { period: upcoming.period, drawDate: formatMonthDay(upcoming.drawDate) };
 };
 
+/** 結果的簡短標籤（歷史紀錄、其他期別列表、連續掃描清單共用） */
 export const resultLabel = (res: CheckResult): string => {
   if (res.periodUnknown) return res.awaitingDraw ? `屬於 ${res.awaitingDraw.period}，${res.awaitingDraw.drawDate} 開獎` : '期別不明';
   if (!res.isMatch) return '未中獎';

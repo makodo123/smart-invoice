@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { WinningNumbers, CheckResult, PrizeType, HistoryItem } from '../types';
 import { awaitingDrawOf, checkInvoice, pickBestResult, resultLabel } from '../utils/checkLogic';
 import { addHistoryItems } from '../utils/storage';
@@ -6,6 +6,7 @@ import {
   initTokenClient, requestAccessToken, revokeAccessToken, fetchInvoiceEmails, fetchMessageDetails, GmailMessage, GmailAuthError,
   GoogleLoginUnavailableError, GMAIL_SCOPE_MISSING_MESSAGE, LoginFailure,
 } from '../services/gmail';
+import { readLocal, writeLocal } from '../utils/localStore';
 import { useOnline } from '../utils/useOnline';
 import { findCandidatePeriodIndexes, findPeriodIndexForDate, getComparePeriods, getScanRange, isClaimExpired, parseInvoiceDate, SCAN_GRACE_DAYS } from '../utils/period';
 
@@ -47,14 +48,18 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
   const [notConfigured, setNotConfigured] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // 本次掃描實際使用的收信日期範圍；掃描後切換期別，明細標題仍要顯示當時的範圍
+  const [scannedRange, setScannedRange] = useState('');
   const online = useOnline();
+  // 目前這次掃描；stopped 為 true 時在讀完手上這批信後停止
+  const currentScan = useRef<{ stopped: boolean } | null>(null);
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
 
   // A public OAuth client ID may be configured in .env.local. A manual value
   // remains available for local experimentation without committing credentials.
   useEffect(() => {
-    const savedId = localStorage.getItem('google_client_id');
+    const savedId = readLocal('google_client_id');
     const finalId = CONFIGURED_CLIENT_ID || savedId || '';
     
     if (finalId) {
@@ -75,7 +80,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
 
     // Save for future
     if (clientId !== CONFIGURED_CLIENT_ID) {
-      localStorage.setItem('google_client_id', clientId);
+      writeLocal('google_client_id', clientId);
     }
 
     try {
@@ -84,7 +89,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         () => {
           setNotice(null);
           setIsLoggedIn(true);
-          startScanning(); // Auto start scanning after login
+          startScanningRef.current(); // 授權後自動開始掃描（用最新的獎號與期別）
         },
         (reason) => setNotice(LOGIN_FAILURE_MESSAGES[reason]),
       );
@@ -107,18 +112,21 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     }
   };
 
+  const stopScanning = () => {
+    if (currentScan.current) currentScan.current.stopped = true;
+  };
+
   const handleDisconnect = async () => {
+    stopScanning();
     try {
       await revokeAccessToken();
       setIsLoggedIn(false);
-      setScanProgress('已中斷 Gmail 授權；本機掃描結果仍會保留，直到你清除瀏覽器資料。');
+      setNotice('已中斷 Gmail 授權。找到的中獎發票仍保留在歷史紀錄。');
     } catch (error) {
       console.error('Failed to revoke Gmail access', error);
       setNotice('無法中斷 Google 授權，請稍後再試。');
     }
   };
-
-  const getSearchRange = getScanRange;
 
   /**
    * 判斷一封信的發票要比對哪一期：
@@ -156,9 +164,12 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
 
   const startScanning = async () => {
     if (scanPeriods.length === 0) {
-      setNotice("請先等待中獎號碼載入。");
+      setNotice("中獎號碼還在載入，請稍後再按一次。");
       return;
     }
+    if (currentScan.current) return;
+    const scan = { stopped: false };
+    currentScan.current = scan;
     setNotice(null);
 
     setIsScanning(true);
@@ -166,7 +177,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     setScannedLog([]);
     setScannedCount(0);
 
-    const range = getSearchRange(scanPeriods);
+    const range = getScanRange(scanPeriods);
     let rangeLabel = "自動偵測日期";
     let defaultQuery = '{發票 invoice}';
 
@@ -175,35 +186,36 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         defaultQuery += ` after:${range.apiQueryAfter} before:${range.apiQueryBefore}`;
         rangeLabel = range.label;
     }
+    setScannedRange(range?.label ?? '');
     const labelQuery = labelFilter.trim()
       ? `label:"${labelFilter.trim().replace(/"/g, '')}"`
       : '';
     const query = [queryOverride.trim() || defaultQuery, labelQuery].filter(Boolean).join(' ');
 
-    setScanProgress(`正在搜尋「${rangeLabel}」的發票（最多 ${MAX_SCAN_MESSAGES} 封）...`);
+    setScanProgress(`正在搜尋「${rangeLabel}」的發票（最多 ${MAX_SCAN_MESSAGES} 封）…`);
 
+    // 掃描中斷（授權過期、按下停止）時，已找到的中獎發票仍要存進歷史紀錄
+    const newHistoryItems: HistoryItem[] = [];
     try {
       const messages = await fetchInvoiceEmails(query, MAX_SCAN_MESSAGES);
       
       if (messages.length === 0) {
-        setScanProgress(`在區間 ${rangeLabel} 找不到符合搜尋條件的郵件，請檢查標籤或自訂條件。`);
-        setIsScanning(false);
+        setScanProgress(`在區間 ${rangeLabel} 找不到符合的信件。若有填「進階搜尋設定」，請檢查標籤與搜尋條件。`);
         return;
       }
 
-      setScanProgress(`找到 ${messages.length} 封相關郵件，開始讀取發票...`);
+      setScanProgress(`找到 ${messages.length} 封相關信件，開始讀取發票…`);
       
       let processed = 0;
       let validDateCount = 0;
       let invoiceCount = 0;
       let attachmentErrors = 0;
       let protectedCount = 0;
-      const newHistoryItems: HistoryItem[] = [];
       const matchingResults: {msg: GmailMessage, check: CheckResult}[] = [];
       const scanLog: {msg: GmailMessage, check: CheckResult}[] = [];
       const seenInvoiceNumbers = new Set<string>();
 
-      for (let index = 0; index < messages.length; index += SCAN_CONCURRENCY) {
+      for (let index = 0; index < messages.length && !scan.stopped; index += SCAN_CONCURRENCY) {
         const batch = messages.slice(index, index + SCAN_CONCURRENCY);
         const detailsList = await Promise.allSettled(batch.map(message => fetchMessageDetails(message.id)));
 
@@ -231,10 +243,10 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
           }
 
           for (const invoice of invoices) {
-            invoiceCount++;
-            // 同一張發票可能出現在多封信（通知信、開立信），只列一次
+            // 同一張發票可能出現在多封信（通知信、開立信），只列一次、只算一張
             if (seenInvoiceNumbers.has(invoice.fullNumber)) continue;
             seenInvoiceNumbers.add(invoice.fullNumber);
+            invoiceCount++;
 
             const invoiceMsg = { ...details, ...invoice };
             const bestResult = checkInvoiceForMessage(invoice.parsedNumber, details.invoiceDate, emailTs, scanPeriods);
@@ -257,28 +269,40 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         setResults([...matchingResults]);
         setScannedLog([...scanLog]);
         setScannedCount(validDateCount);
-        setScanProgress(`正在處理 (${processed}/${messages.length})，找到 ${invoiceCount} 張發票...`);
+        setScanProgress(`正在處理 (${processed}/${messages.length})，找到 ${invoiceCount} 張發票…`);
       }
 
-      // 寫入前重新讀取歷史紀錄，不會覆蓋掃描期間手動對獎的紀錄
-      addHistoryItems(newHistoryItems);
-
       const expiredWins = matchingResults.filter(item => item.check.period && isClaimExpired(item.check.period)).length;
-      setScanProgress(`掃描完成！讀了 ${validDateCount} 封信，找到 ${invoiceCount} 張發票，其中 ${matchingResults.length} 張中獎或疑似中獎${expiredWins ? `（${expiredWins} 張已過領獎期限）` : ''}。${attachmentErrors ? ` 有 ${attachmentErrors} 封郵件或附件讀取失敗。` : ''}${protectedCount ? ` 略過 ${protectedCount} 個有密碼的 PDF（通常是帳單，不是發票）。` : ''}${messages.length === MAX_SCAN_MESSAGES ? ' 已達掃描上限，可能還有未掃描郵件。' : ''}`);
+      setScanProgress(`${scan.stopped ? `已停止掃描（${processed}/${messages.length}）。` : '掃描完成！'}讀了 ${validDateCount} 封信，找到 ${invoiceCount} 張發票，其中 ${matchingResults.length} 張中獎或疑似中獎${expiredWins ? `（${expiredWins} 張已過領獎期限）` : ''}。${attachmentErrors ? ` 有 ${attachmentErrors} 封信件或附件讀取失敗。` : ''}${protectedCount ? ` 略過 ${protectedCount} 個有密碼的 PDF（通常是帳單，不是發票）。` : ''}${messages.length === MAX_SCAN_MESSAGES ? ' 已達掃描上限，可能還有沒掃描到的信件。' : ''}`);
 
-    } catch (e: any) {
+    } catch (e) {
+      // 掃描途中按「中斷連線」會讓後續請求授權失敗，這是預期的，不顯示「授權已過期」
+      if (scan.stopped) {
+        setScanProgress('已停止掃描。');
+        return;
+      }
       console.error(e);
       if (e instanceof GmailAuthError) {
         setIsLoggedIn(false);
         setScanProgress('');
         setNotice(e.kind === 'scope' ? e.message : 'Gmail 授權已過期（約 1 小時），請按「連結 Gmail 並自動對獎」重新授權。');
       } else {
-        setScanProgress(`發生錯誤：${e.message}`);
+        // fetch 在連不上網路時丟出 TypeError，訊息是英文的「Failed to fetch」
+        setScanProgress(e instanceof TypeError
+          ? '無法連線到 Gmail，請確認網路後再掃描一次。'
+          : `掃描時發生錯誤：${e instanceof Error ? e.message : '不明原因'}`);
       }
     } finally {
+      // 寫入前重新讀取歷史紀錄，不會覆蓋掃描期間手動對獎的紀錄
+      addHistoryItems(newHistoryItems);
+      currentScan.current = null;
       setIsScanning(false);
     }
   };
+
+  // 授權視窗開著時獎號或期別可能已更新，登入後要用最新的
+  const startScanningRef = useRef(startScanning);
+  startScanningRef.current = startScanning;
 
   const formatDate = (timestamp: string) => {
     try {
@@ -289,20 +313,20 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     }
   };
 
-  const rangeInfo = getSearchRange(scanPeriods);
+  const rangeInfo = getScanRange(scanPeriods);
 
   return (
     <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100 mt-6">
       <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
-        <h3 className="text-xl font-bold text-gray-800 flex items-center">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-red-500"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>
+        <h2 className="text-xl font-bold text-gray-800 flex items-center">
+          <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-red-500"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>
           Gmail 自動對獎
-        </h3>
+        </h2>
         
         {SHOW_DEV_SETTINGS && (
         <button
             onClick={() => { const next = !needsConfig; setNeedsConfig(next); setShowHelp(next); }}
-            className={`flex items-center gap-1 text-xs px-2 py-1 rounded-full border transition-colors ${needsConfig ? 'bg-gray-100 text-gray-700 border-gray-300' : 'text-gray-400 border-transparent hover:text-gray-600'}`}
+            className={`flex items-center gap-1 text-xs px-2 py-1 rounded-full border transition-colors ${needsConfig ? 'bg-gray-100 text-gray-700 border-gray-300' : 'text-gray-500 border-transparent hover:text-gray-800'}`}
             aria-expanded={needsConfig}
             title="開發者設定（Google OAuth Client ID）"
         >
@@ -328,15 +352,15 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       {/* Troubleshooting Guide */}
       {SHOW_DEV_SETTINGS && showHelp && (
         <div className="bg-blue-50 p-5 rounded-xl mb-6 text-sm text-blue-900 border border-blue-200 animate-fade-in">
-            <h4 className="font-bold text-base mb-3 flex items-center">
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <h3 className="font-bold text-base mb-3 flex items-center">
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                 如何解決 400 redirect_uri_mismatch 錯誤？
-            </h4>
+            </h3>
             <div className="space-y-3 pl-1">
-                <p>這個錯誤表示 Google 後台尚未允許您目前的網站網址。請依照以下步驟修復：</p>
+                <p>這個錯誤表示 Google 後台尚未允許你目前的網站網址。請依照以下步驟修復：</p>
                 <ol className="list-decimal list-inside space-y-1.5 ml-1 text-blue-800">
                     <li>前往 <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer" className="underline font-bold hover:text-blue-600">Google Cloud Console 憑證頁面</a>。</li>
-                    <li>點擊您建立的 <strong>OAuth 2.0 Client ID</strong>。</li>
+                    <li>點擊你建立的 <strong>OAuth 2.0 Client ID</strong>。</li>
                     <li>找到 <strong>Authorized JavaScript origins (已授權的 JavaScript 來源)</strong> 區塊。</li>
                     <li>點擊「ADD URI (新增 URI)」並貼上以下網址（不要有斜線結尾）：</li>
                 </ol>
@@ -369,7 +393,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       {/* Config Panel */}
       {SHOW_DEV_SETTINGS && needsConfig && (
         <div className="bg-orange-50 p-4 rounded-xl mb-4 border border-orange-200 animate-fade-in">
-           <h4 className="text-sm font-bold text-orange-800 mb-2">設定 Google Client ID</h4>
+           <h3 className="text-sm font-bold text-orange-800 mb-2">設定 Google Client ID</h3>
            <p className="text-xs text-orange-700 mb-2">請輸入 Web Application 類型的 Client ID。正式版請在 <code>.env.production</code>、本機開發請在 <code>.env.local</code> 設定 <code>VITE_GOOGLE_CLIENT_ID</code>。</p>
            <input 
              type="text" 
@@ -383,7 +407,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                  onClick={() => {
                      setNeedsConfig(false);
                      setShowHelp(false);
-                     localStorage.setItem('google_client_id', clientId);
+                     writeLocal('google_client_id', clientId);
                      if (clientId.trim()) setNotConfigured(false);
                  }}
                  className="text-xs bg-orange-200 hover:bg-orange-300 text-orange-800 px-4 py-1.5 rounded-lg font-medium transition-colors"
@@ -415,12 +439,12 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
           type="text"
           value={queryOverride}
           onChange={(event) => setQueryOverride(event.target.value)}
-          placeholder="預設：依期別搜尋含「發票／invoice」的郵件"
+          placeholder="預設：依期別搜尋含「發票／invoice」的信件"
           className="w-full bg-white p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-100 focus:border-red-400 outline-none"
         />
       </details>
       <p className="-mt-2 mb-1 text-xs text-gray-500">只在你按下掃描後讀取最多 {MAX_SCAN_MESSAGES} 封符合條件的信件；內容只在你的瀏覽器中處理，不會傳送到其他伺服器。</p>
-      <p className="mb-3 text-xs text-gray-500">提醒：存在手機條碼載具的雲端發票中獎時，財政部會主動通知，也可以設定自動匯款，不一定要自己去領。</p>
+      <p className="mb-3 text-xs text-gray-500">提醒：這裡比對的是特別獎到六獎，不含「雲端發票專屬獎」。存在手機條碼載具的雲端發票中獎時（包含專屬獎），財政部會主動通知，也可以設定自動匯款，不一定要自己去領。</p>
 
       {!online && (
         <p className="mb-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3" role="status">
@@ -450,7 +474,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                   disabled={!online}
                   className="w-full bg-red-600 text-white hover:bg-red-700 font-bold py-3.5 px-4 rounded-xl transition-all shadow-md active:scale-[0.99] flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed"
                >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16l5 5"/><path d="M21 21v-5h-5"/></svg>
+                  <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16l5 5"/><path d="M21 21v-5h-5"/></svg>
                   掃描 Gmail 發票
                </button>
             )}
@@ -458,12 +482,15 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
             {isScanning && (
                 <div className="text-center py-6 bg-gray-50 rounded-xl border border-gray-100">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-red-600 mx-auto mb-3"></div>
-                    <p className="text-sm text-gray-600 font-medium">{scanProgress}</p>
+                    <p className="text-sm text-gray-600 font-medium" role="status">{scanProgress}</p>
+                    <button type="button" onClick={stopScanning} className="mt-3 px-4 py-2 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-100">
+                      停止掃描
+                    </button>
                 </div>
             )}
             
             {!isScanning && rangeInfo && (
-                <div className="mt-2 text-center text-xs text-gray-400">
+                <div className="mt-2 text-center text-xs text-gray-500">
                     搜尋 {rangeInfo.label} 收到的信件（期別結束後多收 {SCAN_GRACE_DAYS} 天，避免漏掉月底開立、隔天才寄到的發票）；信中有發票日期時依發票日期對獎，否則依收信日期判斷期別
                 </div>
             )}
@@ -479,10 +506,10 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       {/* Winners List (Top Priority) */}
       {results.length > 0 && (
          <div className="mt-6 space-y-3 animate-fade-in">
-            <h4 className="font-bold text-gray-700 flex items-center">
+            <h3 className="font-bold text-gray-700 flex items-center">
                 <span className="bg-red-500 w-2 h-5 rounded-full mr-2"></span>
                 中獎結果 ({results.length})
-            </h4>
+            </h3>
             {results.map((item, idx) => (
                 <div key={idx} className="bg-gradient-to-r from-yellow-50 to-orange-50 border border-orange-200 p-4 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center shadow-sm gap-3">
                     <div className="overflow-hidden w-full">
@@ -501,21 +528,21 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                         </div>
                         <div className="text-xs text-gray-500 truncate max-w-full sm:max-w-[250px] mt-1">{item.msg.subject}</div>
                         {item.check.period && <div className="text-xs text-gray-500 mt-1">對獎期別：{item.check.period}{item.msg.invoiceDate ? `（發票日期 ${item.msg.invoiceDate}）` : ''}</div>}
-                        {(item.check.isPartial || item.check.description?.includes('交界')) && <div className="text-xs text-orange-600 mt-1">{item.check.description}</div>}
+                        {(item.check.isPartial || item.check.description?.includes('交界')) && <div className="text-xs text-orange-800 mt-1">{item.check.description}</div>}
                     </div>
                     <div className="text-right flex flex-row sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto mt-2 sm:mt-0 border-t sm:border-0 pt-2 sm:pt-0 border-orange-200">
                         {item.check.period && isClaimExpired(item.check.period) ? (
                           <>
-                            <span className="bg-gray-300 text-gray-600 text-xs px-2 py-1 rounded-lg font-bold mb-0 sm:mb-1">
+                            <span className="bg-gray-200 text-gray-700 text-xs px-2 py-1 rounded-lg font-bold mb-0 sm:mb-1">
                               {item.check.prizeType}・已過領獎期限
                             </span>
-                            <div className="text-sm text-gray-400 line-through ml-auto sm:ml-0">
+                            <div className="text-sm text-gray-500 line-through ml-auto sm:ml-0">
                               ${item.check.amount?.toLocaleString()}
                             </div>
                           </>
                         ) : (
                           <>
-                            <span className="bg-red-500 text-white text-xs px-2 py-1 rounded-lg font-bold shadow-sm mb-0 sm:mb-1">
+                            <span className="bg-red-600 text-white text-xs px-2 py-1 rounded-lg font-bold shadow-sm mb-0 sm:mb-1">
                                 {item.check.isPartial ? '疑似中獎，請核對' : item.check.prizeType}
                             </span>
                             {!item.check.isPartial && (
@@ -534,10 +561,10 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       {/* Full Scanned Log */}
       {scannedLog.length > 0 && (
         <div className="mt-8 animate-fade-in">
-            <h4 className="font-bold text-gray-700 mb-3 flex items-center">
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-gray-500"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-                本次掃描明細（收信日期：{rangeInfo?.label}，含期別結束後 {SCAN_GRACE_DAYS} 天寄到的信）
-            </h4>
+            <h3 className="font-bold text-gray-700 mb-3 flex items-center">
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-gray-500"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+                本次掃描明細（收信日期：{scannedRange}，含期別結束後 {SCAN_GRACE_DAYS} 天寄到的信）
+            </h3>
             <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden shadow-sm">
                 <div className="max-h-64 overflow-y-auto custom-scrollbar">
                     <table className="min-w-full text-sm text-left">
@@ -563,9 +590,9 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                                     </td>
                                     <td className="px-4 py-3 text-right">
                                         {item.check.isMatch ? (
-                                            <span className="text-red-600 font-bold text-xs bg-red-100 px-2 py-1 rounded-full">{resultLabel(item.check)}</span>
+                                            <span className="text-red-700 font-bold text-xs bg-red-100 px-2 py-1 rounded-full">{resultLabel(item.check)}</span>
                                         ) : (
-                                            <span className="text-gray-400 text-xs" title={item.check.description}>{item.msg.parsedNumber ? resultLabel(item.check) : item.msg.attachmentErrors ? '附件讀取失敗' : item.msg.protectedAttachments ? '附件有密碼（非發票）' : '未解析'}</span>
+                                            <span className="text-gray-500 text-xs" title={item.check.description}>{item.msg.parsedNumber ? resultLabel(item.check) : item.msg.attachmentErrors ? '附件讀取失敗' : item.msg.protectedAttachments ? '附件有密碼（非發票）' : '未解析'}</span>
                                         )}
                                     </td>
                                 </tr>
@@ -575,7 +602,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                 </div>
             </div>
             {scannedCount > 0 && results.length === 0 && (
-                 <div className="mt-2 text-center text-xs text-gray-400">
+                 <div className="mt-2 text-center text-xs text-gray-500">
                      已讀取 {scannedCount} 封信，沒有中獎的發票
                  </div>
             )}

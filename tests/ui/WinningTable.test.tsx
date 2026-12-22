@@ -43,6 +43,16 @@ describe('獎號表', () => {
     expect(onSelectPeriod).toHaveBeenCalledWith(1);
   });
 
+  test('期別頁籤可用方向鍵切換，Tab 鍵只停在選取的那一個', () => {
+    const { onSelectPeriod } = renderTable();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.map(tab => tab.tabIndex)).toEqual(tabs.map((_, index) => (index === 0 ? 0 : -1)));
+    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' });
+    expect(onSelectPeriod).toHaveBeenLastCalledWith(1);
+    fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' });
+    expect(onSelectPeriod).toHaveBeenLastCalledWith(tabs.length - 1);
+  });
+
   test('已過領獎期限的期別在頁籤上標示', () => {
     renderTable();
     const [latest, , oldest] = screen.getAllByRole('tab');

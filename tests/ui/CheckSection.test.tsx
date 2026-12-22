@@ -99,6 +99,17 @@ describe('快速對獎畫面', () => {
     expect(screen.queryByText('領獎方式')).not.toBeInTheDocument();
   });
 
+  test('按 Enter 時位數不夠：說明還要輸入幾碼', () => {
+    renderSection();
+    typeNumber('12');
+    fireEvent.submit(screen.getByLabelText('發票號碼').closest('form')!);
+    expect(screen.getByRole('alert')).toHaveTextContent('請至少輸入發票號碼的末 3 碼');
+    typeNumber('835');
+    typeNumber('12345');
+    fireEvent.submit(screen.getByLabelText('發票號碼').closest('form')!);
+    expect(screen.getByRole('alert')).toHaveTextContent('請輸入完整 8 碼，目前是 5 碼');
+  });
+
   test('清除按鈕清空輸入與結果', () => {
     renderSection();
     useNormalMode();
@@ -257,13 +268,13 @@ describe('連續對獎（預設開啟）', () => {
     expect(historyButton('565')).not.toBeInTheDocument();
   });
 
-  test('完整號碼的末 3 碼和剛才不同：提醒可能打錯，仍以完整號碼記錄', () => {
+  test('完整號碼的末 3 碼和剛才不同：提醒可能打錯，兩筆紀錄都保留', () => {
     renderSection();
     typeNumber('835');
     typeNumber('12345678');
-    expect(screen.getByRole('alert')).toHaveTextContent('完整號碼 12345678 的末 3 碼是 678，和剛才輸入的 835 不同');
+    expect(screen.getByRole('alert')).toHaveTextContent('完整號碼 12345678 的末 3 碼是 678，和剛才對中的 835 不同');
     expect(historyButton('12345678')).toBeInTheDocument();
-    expect(historyButton('835')).not.toBeInTheDocument();
+    expect(historyButton('835')).toBeInTheDocument();
   });
 
   test('末 3 碼只和已過領獎期限的期別相同：不要求輸入完整號碼，直接打下一張', () => {

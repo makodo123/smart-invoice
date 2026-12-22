@@ -86,6 +86,20 @@ describe('Gmail 登入', () => {
     expect(error.message).toContain('勾選');
   });
 
+  test('403 的 status 是 PERMISSION_DENIED 但不是權限不足（例如 Gmail API 未啟用）：不叫使用者重新勾選權限', async () => {
+    const getConfig = mockGoogle(true);
+    const gmail = await loadGmail();
+    gmail.initTokenClient('id', () => {});
+    getConfig().callback({ access_token: 'tok' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ error: { code: 403, message: 'Gmail API has not been used in project before or it is disabled.', status: 'PERMISSION_DENIED' } }),
+      { status: 403 },
+    )));
+    const error = await gmail.fetchInvoiceEmails('q').catch(e => e);
+    expect(error).not.toBeInstanceOf(gmail.GmailAuthError);
+    expect(error.message).toContain('HTTP 403');
+  });
+
   test('其他 403（例如用量限制）維持一般錯誤', async () => {
     const getConfig = mockGoogle(true);
     const gmail = await loadGmail();

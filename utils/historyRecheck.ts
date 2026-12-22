@@ -30,7 +30,12 @@ export const recheckHistoryItem = (item: HistoryItem, list: WinningNumbers[], no
   if (item.invoiceDate) {
     if (!item.result.periodUnknown) return { item, changed: false };
     const [result] = checkAgainstPeriods(item.number, list, 0, item.invoiceDate);
-    if (!result || result.periodUnknown) return { item, changed: false };
+    if (!result) return { item, changed: false };
+    if (result.periodUnknown) {
+      // 太久沒開啟網站，該期已不在獎號資料中：不再顯示「待開獎」
+      const outdated = Boolean(item.result.awaitingDraw && !result.awaitingDraw);
+      return { item: outdated ? { ...item, result } : item, changed: false };
+    }
     return {
       item: { ...item, result, checkedPeriods: result.period ? [result.period] : [], recheckedAt: now },
       changed: true,

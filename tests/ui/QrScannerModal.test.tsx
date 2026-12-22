@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { QrScannerModal } from '../../components/QrScannerModal';
 import * as qrScanner from '../../utils/qrScanner';
@@ -76,6 +76,53 @@ describe('QR Code 掃描視窗', () => {
     const input = document.querySelector('input[type=file]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['x'], 'qr.png', { type: 'image/png' })] } });
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('這不是電子發票的 QR Code'));
+    expect(onScanSuccess).not.toHaveBeenCalled();
+  });
+
+  test('相機權限回應前就關閉視窗：晚到的相機畫面會立刻關掉', async () => {
+    const stop = vi.fn();
+    let allow: (stream: unknown) => void = () => {};
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {
+      mediaDevices: { getUserMedia: () => new Promise(resolve => { allow = resolve; }) },
+    }));
+    const props = { onClose: () => {}, onScanSuccess: () => null, hasApiKey: false };
+    const { rerender } = render(<QrScannerModal isOpen {...props} />);
+    rerender(<QrScannerModal isOpen={false} {...props} />);
+    await act(async () => allow({ getTracks: () => [{ stop }], getVideoTracks: () => [] }));
+    expect(stop).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  test('鍵盤操作：焦點移進視窗並在裡面循環，Esc 關閉後焦點回到原本的按鈕', () => {
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    opener.focus();
+    const onClose = vi.fn();
+    const props = { onClose, onScanSuccess: () => null, hasApiKey: false };
+    const { rerender } = render(<QrScannerModal isOpen {...props} />);
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+    expect(document.body.style.overflow).toBe('hidden');
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(screen.getByRole('button', { name: '取消' })).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(screen.getByRole('button', { name: '關閉掃描視窗' })).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    rerender(<QrScannerModal isOpen={false} {...props} />);
+    expect(opener).toHaveFocus();
+    expect(document.body.style.overflow).toBe('');
+    opener.remove();
+  });
+
+  test('讀取照片途中關閉視窗：不記錄結果', async () => {
+    let finish: (text: string) => void = () => {};
+    vi.spyOn(qrScanner, 'decodeQRFromImage').mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const onScanSuccess = vi.fn(() => null);
+    const props = { onClose: () => {}, onScanSuccess, hasApiKey: false };
+    const { rerender } = render(<QrScannerModal isOpen {...props} />);
+    fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [new File(['x'], 'qr.png', { type: 'image/png' })] } });
+    rerender(<QrScannerModal isOpen={false} {...props} />);
+    await act(async () => finish('AB12345678'));
     expect(onScanSuccess).not.toHaveBeenCalled();
   });
 });

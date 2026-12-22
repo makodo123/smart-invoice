@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fetchLatestWinningNumbers, pickNewestFeed } from '../services/gemini';
+import type { WinningNumbers } from '../types';
 import { JUL_AUG, MAY_JUN } from './ui/fixtures';
 
-const SEP_OCT = { period: '115年 09~10月', specialPrize: '97606522', grandPrize: '76160702', firstPrize: ['02096005', '28745017', '76740352'], additionalSixthPrize: [] };
+const SEP_OCT: WinningNumbers = { period: '115年 09~10月', specialPrize: '97606522', grandPrize: '76160702', firstPrize: ['02096005', '28745017', '76740352'], additionalSixthPrize: [] };
 
-const feed = (...periods: typeof SEP_OCT[]) => `<?xml version="1.0"?><rss><channel>${periods.map(item => `
+const feed = (...periods: WinningNumbers[]) => `<?xml version="1.0"?><rss><channel>${periods.map(item => `
   <item><title><![CDATA[${item.period}]]></title>
   <description><![CDATA[<p>特別獎：${item.specialPrize}</p><p>特獎：${item.grandPrize}</p><p>頭獎：${item.firstPrize.join('、')}</p>]]></description></item>`).join('')}
 </channel></rss>`;

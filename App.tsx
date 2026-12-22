@@ -3,7 +3,7 @@ import WinningTable from './components/WinningTable';
 import CheckSection from './components/CheckSection';
 import GmailCheckSection from './components/GmailCheckSection';
 import { WinningNumbers } from './types';
-import { fetchLatestWinningNumbers, getCachedWinningNumbers, hasGeminiApiKey, FALLBACK_WINNING_NUMBERS, WinningNumbersSource } from './services/gemini';
+import { fetchLatestWinningNumbers, getCachedWinningNumbers, hasGeminiApiKey, CACHE_DURATION, FALLBACK_WINNING_NUMBERS, WinningNumbersSource } from './services/gemini';
 
 /** 是否從手機主畫面開啟（已加到主畫面就不必再提示） */
 const isStandalone = () => {
@@ -26,15 +26,21 @@ const App: React.FC = () => {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [offlineNotice, setOfflineNotice] = useState<{ source: Exclude<WinningNumbersSource, 'live'>; fetchedAt: number | null } | null>(null);
   const hasFetched = useRef(false);
+  const inFlight = useRef(false);
+  const lastLoadedAt = useRef(0);
   const selectionRef = useRef({ list: winningNumbersList, index: selectedIndex });
   selectionRef.current = { list: winningNumbersList, index: selectedIndex };
 
   const loadData = async (force: boolean = false) => {
+    // 同時只進行一次更新，避免較慢的舊回應蓋掉新的
+    if (inFlight.current) return;
+    inFlight.current = true;
     setLoading(true);
     setError(null);
     setSuccessMessage(null);
     try {
       const { data, source, fetchedAt } = await fetchLatestWinningNumbers(force);
+      lastLoadedAt.current = Date.now();
       // 更新後保留使用者選取的期別（若新資料仍包含該期）
       const selectedPeriod = selectionRef.current.list[selectionRef.current.index]?.period;
       const keepIndex = selectedPeriod ? data.findIndex((item) => item.period === selectedPeriod) : -1;
@@ -44,15 +50,37 @@ const App: React.FC = () => {
       if (force && source === 'live') {
         setSuccessMessage(`已更新至最新資料（最新一期：${data[0].period}）。`);
       }
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      // Use the specific error message thrown by the service
-      setError(err.message || "無法更新號碼，請稍後再試");
+      setError('無法更新號碼，請稍後再試。');
       setWinningNumbersList((prev) => (prev.length > 0 ? prev : FALLBACK_WINNING_NUMBERS));
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   };
+
+  // 事件監聽只註冊一次，透過 ref 讀到最新的狀態
+  const autoRefresh = useRef({ loadData, offline: false });
+  autoRefresh.current = { loadData, offline: offlineNotice !== null };
+
+  // 加到主畫面後，網站可能在背景停留好幾天：切回來時獎號已超過 1 小時沒更新就重新抓；恢復連線時也自動重試
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && lastLoadedAt.current > 0 && Date.now() - lastLoadedAt.current >= CACHE_DURATION) {
+        autoRefresh.current.loadData();
+      }
+    };
+    const onOnline = () => {
+      if (autoRefresh.current.offline) autoRefresh.current.loadData();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
 
   useEffect(() => {
     // Prevent double fetch in React Strict Mode (dev environment)
@@ -68,7 +96,7 @@ const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-purple-50 p-4 md:p-8">
-      <div className="max-w-3xl mx-auto">
+      <main className="max-w-3xl mx-auto">
         <header className="text-center mb-8 pt-4">
           <h1 className="text-3xl md:text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-purple-600 mb-2">
             統一發票智能對獎
@@ -160,7 +188,7 @@ const App: React.FC = () => {
         {/* Gmail Check */}
         <GmailCheckSection winningNumbersList={winningNumbersList} selectedIndex={selectedIndex} />
         
-        <footer className="text-center mt-12 text-gray-400 text-sm">
+        <footer className="text-center mt-12 text-gray-500 text-sm">
           <p>資料來源：財政部電子發票整合服務平台</p>
           <p className="mt-1 text-xs">中獎與否請以財政部公告為準</p>
           {isStandalone() ? (
@@ -170,7 +198,7 @@ const App: React.FC = () => {
           )}
           {hasGeminiApiKey() && <p className="mt-1 text-xs">圖片辨識技術由 Google Gemini 提供</p>}
         </footer>
-      </div>
+      </main>
     </div>
   );
 };

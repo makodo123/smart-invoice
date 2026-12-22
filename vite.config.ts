@@ -21,13 +21,14 @@ export default defineConfig(({ command, mode }) => {
       base: '/smart-invoice/',
       server: {
         port: 3000,
-        host: '0.0.0.0',
+        // 只開放本機：開發模式的程式含有 .env.local 的 Gemini 金鑰，不能讓同一個網路的其他人讀到。
+        // 要用手機測試時，執行 npm run dev -- --host
+        host: '127.0.0.1',
         proxy: proxyConfig,
       },
       preview: {
         port: 3000,
-        host: '0.0.0.0',
-        proxy: proxyConfig,
+        host: '127.0.0.1',
       },
       plugins: [
         react(),

@@ -1,8 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { WinningNumbers, CheckResult, PrizeType, HistoryItem, InvoiceData } from '../types';
 import { checkAgainstPeriods, pickBestResult, resultLabel, shortResultLabel } from '../utils/checkLogic';
-import { analyzeInvoice, hasGeminiApiKey, hasBuiltInGeminiApiKey, getGeminiApiKey, setUserGeminiApiKey } from '../services/gemini';
-import { compressImage } from '../utils/imageUtils';
+import { aiErrorMessage, analyzeInvoice, hasGeminiApiKey, hasBuiltInGeminiApiKey, getGeminiApiKey, setUserGeminiApiKey } from '../services/gemini';
+import { compressImage, UnreadableImageError } from '../utils/imageUtils';
+import { toInvoiceDigits } from '../utils/invoiceInput';
+import { readLocal, writeLocal } from '../utils/localStore';
 import { exportToCSV } from '../utils/export';
 import {
   getHistory, saveHistoryItem, upsertTypedHistoryItem, clearHistory, saveInvoiceData, getInvoiceData,
@@ -11,7 +13,7 @@ import {
 import { estimateNetPrize, OFFICIAL_CLAIM_INFO_URL } from '../utils/prize';
 import { recheckHistory } from '../utils/historyRecheck';
 import { decodeQRFromImage, NOT_INVOICE_QR_HINT, parseTaiwanInvoiceQR } from '../utils/qrScanner';
-import { drawStatus, formatMonthDay, formatShortDate, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter } from '../utils/period';
+import { drawStatus, formatMonthDay, formatShortDate, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter, parseInvoiceDate } from '../utils/period';
 import { QrScannerModal } from './QrScannerModal';
 
 interface Props {
@@ -35,13 +37,7 @@ const isBigPrize = (res: CheckResult) =>
 // 連續對獎預設開啟；舊名稱（quick3_mode）的設定不沿用
 const QUICK_MODE_KEY = 'continuous_check_mode';
 
-const readQuickMode = () => {
-  try {
-    return localStorage.getItem(QUICK_MODE_KEY) !== 'false';
-  } catch {
-    return true;
-  }
-};
+const readQuickMode = () => readLocal(QUICK_MODE_KEY) !== 'false';
 
 /** 末 3 碼對中、要輸入完整號碼才知道獎項：至少六獎（可能更高）或與特別獎／特獎末碼相同 */
 export const needsFullNumber = (result: CheckResult | null): boolean =>
@@ -106,9 +102,9 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
     if (!dirty) return;
     saveHistoryList(updated);
     setHistory(updated);
-    updateInvoiceResults(changed.filter(item => item.invoiceDate).map(item => ({
+    updateInvoiceResults(changed.filter(item => item.source === 'scan').map(item => ({
       invoiceNumber: item.number,
-      date: item.invoiceDate!,
+      date: item.invoiceDate ?? '',
       period: item.result.period,
       prize: resultLabel(item.result),
       prizeAmount: item.result.isMatch && !item.result.isPartial ? item.result.amount : 0,
@@ -181,7 +177,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
 
   /**
    * 連續對獎：輸入末 3 碼就對獎並記錄、清空輸入框。沒對中直接打下一張；
-   * 對中（可能更高獎或疑似特別獎）時，等使用者輸入這張發票的完整 8 碼確認，再取代末 3 碼那筆紀錄。
+   * 對中（可能更高獎或疑似特別獎）時，等使用者輸入這張發票的完整 8 碼確認，再取代末 3 碼那筆紀錄；
+   * 若末 3 碼不一致，可能是其中一次打錯，兩筆都保留，不會弄丟對中的那筆。
    * 輸入途中保留上一張的結果；貼上完整號碼時直接對完整號碼。
    */
   const handleQuickInput = (num: string) => {
@@ -200,9 +197,10 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
 
     if (pendingWin) {
       if (!num.endsWith(pendingWin.number)) {
-        setNotice({ tone: 'warn', text: `完整號碼 ${num} 的末 3 碼是 ${num.slice(-3)}，和剛才輸入的 ${pendingWin.number} 不同，請確認有沒有打錯。` });
+        setNotice({ tone: 'warn', text: `完整號碼 ${num} 的末 3 碼是 ${num.slice(-3)}，和剛才對中的 ${pendingWin.number} 不同，請確認有沒有打錯。${pendingWin.number} 的紀錄仍保留在下方歷史紀錄。` });
+      } else {
+        removeHistoryItem(pendingWin.historyId);
       }
-      removeHistoryItem(pendingWin.historyId);
       recordQuickNumber(num, checks);
       setPendingWin(null);
       return;
@@ -224,9 +222,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
   const toggleQuickMode = () => {
     const next = !quickMode;
     setQuickMode(next);
-    try {
-      localStorage.setItem(QUICK_MODE_KEY, String(next));
-    } catch {}
+    writeLocal(QUICK_MODE_KEY, String(next));
     setInputNum('');
     setPendingWin(null);
     setResults([]);
@@ -238,6 +234,15 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
   // 按 Enter 後全選號碼，下一張直接輸入即可取代
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    // 位數不夠時還不會對獎，說明還要輸入幾碼
+    if (inputNum && pendingWin) {
+      setNotice({ tone: 'info', text: `請輸入完整 8 碼，目前是 ${inputNum.length} 碼。` });
+      return;
+    }
+    if (inputNum && inputNum.length < 3) {
+      setNotice({ tone: 'info', text: '請至少輸入發票號碼的末 3 碼。' });
+      return;
+    }
     inputRef.current?.select();
   };
 
@@ -252,7 +257,9 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
   };
 
   /** 掃描成功：依發票日期對獎並存檔，回傳結果給連續掃描清單 */
-  const handleScanSuccess = (data: InvoiceData): CheckResult | null => {
+  const handleScanSuccess = (scanned: InvoiceData): CheckResult | null => {
+    // 不存在的日期（例如 QR Code 內容損壞）當作沒有日期，改為比對最近兩期
+    const data = { ...scanned, date: parseInvoiceDate(scanned.date) ? scanned.date : '' };
     const checks = checkAgainstPeriods(data.invoiceNumber, winningNumbersList, selectedIndex, data.date);
     const best = pickBestResult(checks);
     // 連續對獎時輸入框留給下一張；號碼顯示在結果卡片上
@@ -279,24 +286,25 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
   };
 
   /** AI 圖片辨識；回傳 null 時 message 說明原因 */
-  const recognizeWithAi = async (file: File): Promise<{ result: CheckResult | null; message?: string }> => {
+  const recognizeWithAi = async (file: File, isCancelled?: () => boolean): Promise<{ result: CheckResult | null; message?: string }> => {
     if (!hasApiKey) return { result: null, message: '未設定 Gemini API 金鑰，無法使用 AI 圖片辨識。' };
     if (!navigator.onLine) return { result: null, message: '目前離線，AI 圖片辨識需要網路。請改掃描 QR Code 或直接輸入號碼。' };
     try {
       const base64Data = await compressImage(file, 1024, 0.8);
-      const data = await analyzeInvoice(base64Data, file.type);
+      const data = await analyzeInvoice(base64Data);
+      if (isCancelled?.()) return { result: null };
       if (data?.invoiceNumber) return { result: handleScanSuccess(data) };
-      return { result: null, message: 'AI 圖片辨識未找到發票號碼，請手動輸入。' };
+      return { result: null, message: 'AI 圖片辨識沒有找到發票號碼，請直接輸入號碼。' };
     } catch (err) {
       console.error(err);
-      return { result: null, message: 'AI 辨識失敗，請重試或手動輸入。' };
+      return { result: null, message: err instanceof UnreadableImageError ? err.message : aiErrorMessage(err) };
     }
   };
 
-  const handleFallbackToAi = async (file: File) => {
+  const handleFallbackToAi = async (file: File, isCancelled: () => boolean) => {
     setIsScanning(true);
-    const { message } = await recognizeWithAi(file);
-    if (message) setNotice({ tone: 'warn', text: message });
+    const { message } = await recognizeWithAi(file, isCancelled);
+    if (message && !isCancelled()) setNotice({ tone: 'warn', text: message });
     setIsScanning(false);
     return message ?? null;
   };
@@ -325,7 +333,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
           handleScanSuccess(parsed.data);
           return;
         } else if (parsed?.isRightSide) {
-          setNotice({ tone: 'warn', text: '偵測到電子發票右側明細條碼，請拍攝「左側」主要 QR Code 進行對獎。' });
+          setNotice({ tone: 'warn', text: '照片中只讀到發票「右側」的明細 QR Code，請改拍「左側」QR Code。' });
           return;
         } else if (!parsed && !hasApiKey) {
           setNotice({ tone: 'warn', text: `${NOT_INVOICE_QR_HINT}也可以直接輸入號碼。` });
@@ -335,7 +343,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
 
       // 2. 若無 QR Code：沒有金鑰就提示手動輸入
       if (!hasApiKey) {
-        setNotice({ tone: 'warn', text: '未在圖片中偵測到電子發票 QR Code。請對準發票左側 QR Code 重拍，或直接輸入號碼。' });
+        setNotice({ tone: 'warn', text: '照片中找不到電子發票 QR Code。請靠近發票「左側」QR Code 重拍，或直接輸入號碼。' });
         return;
       }
 
@@ -344,7 +352,9 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
       if (message) setNotice({ tone: 'warn', text: message });
     } catch (err) {
       console.error(err);
-      setNotice({ tone: 'error', text: '掃描失敗，請重試。' });
+      setNotice(err instanceof UnreadableImageError
+        ? { tone: 'warn', text: err.message }
+        : { tone: 'error', text: '讀取照片失敗，請再試一次，或直接輸入號碼。' });
     } finally {
       setIsScanning(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -384,9 +394,9 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
       case PrizeType.Special:
       case PrizeType.Grand:
       case PrizeType.First:
-        return 'bg-red-500 text-white';
+        return 'bg-red-600 text-white';
       case PrizeType.None:
-        return 'bg-gray-100 text-gray-500';
+        return 'bg-gray-100 text-gray-600';
       default:
         return 'bg-yellow-400 text-yellow-900';
     }
@@ -401,10 +411,10 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
 
   return (
     <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100">
-      <h3 className="text-xl font-bold text-gray-800 mb-2 flex items-center">
+      <h2 className="text-xl font-bold text-gray-800 mb-2 flex items-center">
         <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-indigo-600"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
         快速對獎
-      </h3>
+      </h2>
       {comparePeriods.length > 0 && (
         <p className="text-xs text-gray-500 mb-4">
           輸入號碼會{comparePeriods.length > 1 ? '同時' : ''}比對 {comparePeriods.map(item => (isClaimExpired(item.period) ? `${item.period}（已過領獎期限）` : item.period)).join(' 和 ')}。可在下方獎號表切換期別；掃描發票會自動選對期別。
@@ -435,14 +445,13 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
             aria-label="發票號碼"
             value={inputNum}
             onChange={(e) => {
-              const digits = e.target.value.replace(/[^0-9]/g, '');
-              const value = digits.slice(0, 8);
+              const value = toInvoiceDigits(e.target.value);
               if (quickMode) handleQuickInput(value);
               else handleManualCheck(value);
             }}
             onFocus={(e) => e.currentTarget.select()}
             placeholder={!quickMode ? '輸入末 3 碼或完整 8 碼' : pendingWin ? '輸入完整 8 碼' : '輸入末 3 碼'}
-            className="w-full text-center text-3xl font-mono tracking-widest py-4 rounded-xl border-2 border-indigo-100 focus:border-indigo-500 focus:ring focus:ring-indigo-200 transition-all outline-none text-gray-700 placeholder:text-xl placeholder:text-gray-300"
+            className="w-full text-center text-3xl font-mono tracking-widest py-4 rounded-xl border-2 border-indigo-100 focus:border-indigo-500 focus:ring focus:ring-indigo-200 transition-all outline-none text-gray-700 placeholder:text-xl placeholder:text-gray-500"
             disabled={!isReady || isScanning}
           />
           <div className="absolute right-4 top-1/2 -translate-y-1/2 flex items-center space-x-2">
@@ -474,7 +483,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
           >
             <span className="flex items-center whitespace-nowrap max-[359px]:text-sm">
               <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 max-[359px]:hidden"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></svg>
-              {isScanning ? '辨識中...' : '掃描 QR Code'}
+              {isScanning ? '辨識中…' : '掃描 QR Code'}
             </span>
           </button>
 
@@ -499,9 +508,10 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
         </div>
       </div>
 
-      {/* 連續對獎：結果與提示緊接在輸入框下方，手機鍵盤開著也看得到 */}
+      {/* 連續對獎：結果與提示緊接在輸入框下方，手機鍵盤開著也看得到。朗讀區域一直存在，內容變動時報讀軟體才會唸 */}
+      <div aria-live="polite">
       {quickMode && pendingWin ? (
-        <div className="mb-3 p-3 rounded-lg border-2 border-amber-300 bg-amber-50 text-amber-900 text-sm flex items-center justify-between gap-3" aria-live="polite">
+        <div className="mb-3 p-3 rounded-lg border-2 border-amber-300 bg-amber-50 text-amber-900 text-sm flex items-center justify-between gap-3">
           <span>
             末 3 碼 <span className="font-mono font-bold">{pendingWin.number}</span> 對中了！請輸入這張發票的<span className="font-bold">完整 8 碼</span>確認獎項。
           </span>
@@ -510,12 +520,12 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
       ) : quickMode && result && checkedNumber ? (
         <p
           className={`mb-3 px-3 py-2 rounded-lg text-sm ${result.isMatch && !isExpiredMatch(result) ? 'bg-red-50 text-red-700 font-bold' : 'bg-gray-50 text-gray-600'}`}
-          aria-live="polite"
         >
           {checkedNumber.length === 3 ? '末 3 碼' : '號碼'} <span className="font-mono font-bold">{checkedNumber}</span>：
           {isExpiredMatch(result) ? `只和已過領獎期限的 ${result.period} 相同` : resultLabel(result)}・已記錄
         </p>
       ) : null}
+      </div>
 
       <label className="mb-3 flex items-start gap-2 text-sm text-gray-600 cursor-pointer select-none">
         <input type="checkbox" checked={quickMode} onChange={toggleQuickMode} className="mt-0.5 w-4 h-4 accent-indigo-600" />
@@ -573,8 +583,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
                     {result.period} {result.isCurrentPeriod ? '(最新一期)' : ''}
                   </div>
                 )}
-                <div className={`${result.isPartial || isExpiredMatch(result) ? 'text-2xl' : 'text-3xl'} font-bold mb-2`}>{resultHeadline(result)}</div>
-                <div className={result.isPartial || isExpiredMatch(result) ? 'text-base opacity-80' : 'text-xl opacity-90'}>
+                <div className={`${result.isPartial || isExpiredMatch(result) ? 'text-2xl max-[359px]:text-xl' : 'text-3xl max-[359px]:text-2xl'} font-bold mb-2`}>{resultHeadline(result)}</div>
+                <div className={result.isPartial || isExpiredMatch(result) ? 'text-base' : 'text-xl'}>
                   {result.isPartial || isExpiredMatch(result) ? `對照：${result.prizeType}` : result.prizeType}
                 </div>
                 {/* 等待輸入完整號碼時，輸入框下方已提示輸入完整 8 碼，不重複「至少 X 獎」的同一句 */}
@@ -582,7 +592,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
                   && !(result.mayBeHigher && quickMode && pendingWin && checkedNumber === pendingWin.number) && (
                   <div className="mt-2 text-sm font-medium">{result.description}</div>
                 )}
-                {result.matchedNumber && <div className="mt-4 font-mono font-bold bg-white/20 inline-block px-4 py-1 rounded">對照獎號：{result.matchedNumber}</div>}
+                {result.matchedNumber && <div className="mt-4 font-mono font-bold bg-black/10 inline-block px-4 py-1 rounded">對照獎號：{result.matchedNumber}</div>}
                 {isExpiredMatch(result) ? (
                   <div className="mt-3 text-sm">
                     這期的領獎期限到 {formatShortDate(getClaimWindow(result.period!)!.claimEnd)} 為止，已經不能領獎。
@@ -613,7 +623,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
               <div className="mt-4 pt-3 border-t border-black/10 text-sm space-y-1">
                 {otherResults.map(item => (
                   <div key={item.period} className="flex justify-between">
-                    <span className="opacity-80">{item.period}</span>
+                    <span>{item.period}</span>
                     <span className="font-medium">{resultLabel(item)}</span>
                   </div>
                 ))}
@@ -625,21 +635,21 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
               <div className="mt-4 pt-4 border-t border-black/10 text-left bg-white/10 rounded p-3 text-sm">
                 {scannedData.fullNumber && (
                   <div className="flex justify-between items-center mb-1">
-                    <span className="opacity-70">發票號碼：</span>
+                    <span>發票號碼：</span>
                     <span className="font-mono font-medium">{scannedData.fullNumber}</span>
                   </div>
                 )}
                 <div className="flex justify-between items-center mb-1">
-                  <span className="opacity-70">消費日期：</span>
+                  <span>消費日期：</span>
                   <span className="font-medium">{scannedData.date || '無紀錄'}</span>
                 </div>
                 <div className="flex justify-between items-center mb-1">
-                  <span className="opacity-70">{scannedData.storeName ? '商家：' : '賣方統編：'}</span>
+                  <span>{scannedData.storeName ? '商家：' : '賣方統編：'}</span>
                   <span className="font-medium">{scannedData.storeName || scannedData.sellerId || '無紀錄'}</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="opacity-70">消費金額：</span>
-                  <span className="font-bold text-lg">{scannedData.amount ? `$${scannedData.amount}` : '無紀錄'}</span>
+                  <span>消費金額：</span>
+                  <span className="font-bold text-lg">{scannedData.amount ? `$${scannedData.amount.toLocaleString()}` : '無紀錄'}</span>
                 </div>
               </div>
             )}
@@ -651,10 +661,10 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
       {history.length > 0 && (
         <div className="mt-8 border-t border-gray-100 pt-6">
           <div className="flex flex-wrap justify-between items-center gap-y-2 mb-4">
-            <h4 className="font-bold text-gray-700 flex items-center">
+            <h3 className="font-bold text-gray-700 flex items-center">
               <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-gray-500"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
               歷史紀錄
-            </h4>
+            </h3>
             <label className="ml-3 mr-auto flex items-center gap-1 text-xs text-gray-500 cursor-pointer select-none">
               <input type="checkbox" checked={winsOnly} onChange={(e) => setWinsOnly(e.target.checked)} className="accent-indigo-600" />
               只看中獎
@@ -663,7 +673,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
               {invoiceList.length > 0 && (
                 <button
                   onClick={() => exportToCSV(invoiceList)}
-                  className="text-xs bg-green-50 text-green-600 hover:bg-green-100 px-3 py-1 rounded transition-colors flex items-center"
+                  className="text-xs bg-green-50 text-green-800 hover:bg-green-100 px-3 py-1 rounded transition-colors flex items-center"
                   title="匯出掃描過的發票（CSV 檔，可用 Excel 開啟）；手動輸入的號碼不會匯出"
                 >
                   <svg aria-hidden="true" className="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
@@ -675,7 +685,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
               )}
               <button
                 onClick={handleClearAll}
-                className={`text-xs transition-colors ${confirmClear ? 'text-white bg-red-500 hover:bg-red-600 px-2 py-1 rounded font-bold' : 'text-gray-400 hover:text-red-500'}`}
+                className={`text-xs transition-colors ${confirmClear ? 'text-white bg-red-600 hover:bg-red-700 px-2 py-1 rounded font-bold' : 'text-gray-500 hover:text-red-700'}`}
               >
                 {confirmClear ? '確定清除所有紀錄與掃描的發票？' : '清除全部'}
               </button>
@@ -683,13 +693,13 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
           </div>
           <div className="space-y-2 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
             {winsOnly && visibleHistory.length === 0 && (
-              <p className="text-center text-sm text-gray-400 py-4">目前沒有中獎紀錄</p>
+              <p className="text-center text-sm text-gray-500 py-4">目前沒有中獎紀錄</p>
             )}
             {visibleHistory.map(item => (
               <div key={item.id} className="flex justify-between items-center gap-3 bg-gray-50 p-3 rounded-lg text-sm border border-transparent hover:border-gray-200 transition-colors">
                 <div className="flex flex-col min-w-0">
                   <span className="font-mono font-medium text-gray-800 text-lg tracking-wider">{item.number}</span>
-                  <div className="flex flex-wrap items-center gap-x-2 mt-0.5 text-xs text-gray-400">
+                  <div className="flex flex-wrap items-center gap-x-2 mt-0.5 text-xs text-gray-500">
                     <span className="whitespace-nowrap">{formatHistoryTime(item.timestamp)}</span>
                     {item.result.period && <span className="whitespace-nowrap">· {item.result.period}</span>}
                     {!item.result.period && item.result.awaitingDraw && (
@@ -697,25 +707,25 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
                     )}
                   </div>
                   {item.recheckedAt && (
-                    <span className="text-xs text-indigo-500 mt-0.5">新一期開獎後已重新對獎（{formatHistoryTime(item.recheckedAt)}）</span>
+                    <span className="text-xs text-indigo-700 mt-0.5">新一期開獎後已重新對獎（{formatHistoryTime(item.recheckedAt)}）</span>
                   )}
                 </div>
                 <div className="shrink-0 whitespace-nowrap flex items-center gap-1">
                   {item.result.isMatch && item.result.period && isClaimExpired(item.result.period) ? (
-                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-gray-200 text-gray-500" title="已超過領獎期限">
+                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-gray-200 text-gray-700" title="已超過領獎期限">
                       {resultLabel(item.result)}（已過期）
                     </span>
                   ) : item.result.isMatch ? (
-                    <span className={`px-3 py-1 rounded-full text-xs font-bold shadow-sm ${item.result.isPartial ? 'bg-orange-100 text-orange-600' : 'bg-red-100 text-red-600'}`}>
+                    <span className={`px-3 py-1 rounded-full text-xs font-bold shadow-sm ${item.result.isPartial ? 'bg-orange-100 text-orange-800' : 'bg-red-100 text-red-700'}`}>
                       {resultLabel(item.result)}
                     </span>
                   ) : (
-                    <span className="bg-gray-200 text-gray-500 px-3 py-1 rounded-full text-xs">{shortResultLabel(item.result)}</span>
+                    <span className="bg-gray-200 text-gray-700 px-3 py-1 rounded-full text-xs">{shortResultLabel(item.result)}</span>
                   )}
                   <button
                     type="button"
                     onClick={() => setHistory(removeHistoryItem(item.id))}
-                    className="w-9 h-9 -mr-2 flex items-center justify-center rounded-full text-gray-300 hover:text-red-500 hover:bg-gray-100"
+                    className="w-9 h-9 -mr-2 flex items-center justify-center rounded-full text-gray-500 hover:text-red-700 hover:bg-gray-100"
                     aria-label={`刪除 ${item.number} 這筆紀錄`}
                     title="刪除這筆紀錄"
                   >

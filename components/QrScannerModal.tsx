@@ -3,6 +3,8 @@ import jsQR from 'jsqr';
 import { parseTaiwanInvoiceQR, decodeQRFromImage, NOT_INVOICE_QR_HINT } from '../utils/qrScanner';
 import { CheckResult, InvoiceData } from '../types';
 import { resultLabel, shortResultLabel } from '../utils/checkLogic';
+import { UnreadableImageError } from '../utils/imageUtils';
+import { readLocal, writeLocal } from '../utils/localStore';
 
 interface Props {
   isOpen: boolean;
@@ -10,8 +12,8 @@ interface Props {
   /** 回傳對獎結果，連續掃描時顯示在清單中 */
   onScanSuccess: (data: InvoiceData) => CheckResult | null;
   hasApiKey: boolean;
-  /** AI 辨識；失敗時回傳錯誤訊息，成功回傳 null */
-  onFallbackToAi?: (file: File) => Promise<string | null>;
+  /** AI 辨識；失敗時回傳錯誤訊息，成功回傳 null。辨識途中視窗被關閉時 isCancelled() 為 true，不記錄結果 */
+  onFallbackToAi?: (file: File, isCancelled: () => boolean) => Promise<string | null>;
 }
 
 type Hint = { text: string; tone: 'normal' | 'warn' };
@@ -19,20 +21,34 @@ type Hint = { text: string; tone: 'normal' | 'warn' };
 const DEFAULT_HINT: Hint = { text: '請對準電子發票「左側」QR Code', tone: 'normal' };
 // 每秒最多解碼約 7 次，避免低階手機卡頓發燙
 const DECODE_INTERVAL_MS = 140;
-// 每隔幾次改用整個畫面解碼，以免 QR Code 不在取景框內就永遠掃不到
-const FULL_FRAME_EVERY = 5;
+/**
+ * 輪流解碼的區域。中央方形對應取景框，運算量也比整張畫面小；
+ * 較小的方形與左半邊是為了左右兩個 QR Code 同時入鏡的情況（一次解碼只找得到一個，常常兩個都讀不到）；
+ * 整個畫面則避免 QR Code 不在取景框內就永遠掃不到。
+ */
+const LIVE_AREAS = ['center', 'smallCenter', 'center', 'leftHalf', 'smallCenter', 'full'] as const;
+
+const liveAreaRect = (area: typeof LIVE_AREAS[number], width: number, height: number) => {
+  if (area === 'full') return { x: 0, y: 0, w: width, h: height };
+  if (area === 'leftHalf') return { x: 0, y: 0, w: Math.round(width / 2), h: height };
+  const side = Math.round(Math.min(width, height) * (area === 'center' ? 0.75 : 0.5));
+  return { x: Math.round((width - side) / 2), y: Math.round((height - side) / 2), w: side, h: side };
+};
+
+const cameraErrorMessage = (error: unknown): string => {
+  const alternative = '或使用「從相簿/檔案選擇」上傳發票照片。';
+  switch ((error as { name?: string })?.name) {
+    case 'NotFoundError': return `這台裝置找不到相機。請改用手機掃描，${alternative}`;
+    case 'NotReadableError': return `無法存取相機，可能正被其他程式使用。請關閉其他使用相機的程式後再試，${alternative}`;
+    default: return `無法存取相機，請確認已允許瀏覽器使用相機，${alternative}`;
+  }
+};
 // 連續掃描時，同一張發票在這段時間內不重複處理
 const DUPLICATE_COOLDOWN_MS = 3000;
 
 const CONTINUOUS_KEY = 'qr_continuous_mode';
 
-const readContinuousPreference = () => {
-  try {
-    return localStorage.getItem(CONTINUOUS_KEY) === 'true';
-  } catch {
-    return false;
-  }
-};
+const readContinuousPreference = () => readLocal(CONTINUOUS_KEY) === 'true';
 
 export const QrScannerModal: React.FC<Props> = ({
   isOpen,
@@ -49,6 +65,11 @@ export const QrScannerModal: React.FC<Props> = ({
   const lastDecodeAt = useRef(0);
   const decodeCount = useRef(0);
   const lastScan = useRef<{ number: string; at: number } | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // 每次啟動或停止相機就加 1：相機權限還沒回應前視窗就關閉時，用來辨認並關掉晚到的相機畫面
+  const cameraRequest = useRef(0);
+  // 每次開關視窗就加 1：讀取照片途中關閉視窗時，不再記錄結果
+  const openSession = useRef(0);
 
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [hint, setHint] = useState<Hint>(DEFAULT_HINT);
@@ -61,12 +82,14 @@ export const QrScannerModal: React.FC<Props> = ({
   continuousRef.current = continuous;
   const onScanSuccessRef = useRef(onScanSuccess);
   onScanSuccessRef.current = onScanSuccess;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const scannedListRef = useRef(scannedList);
   scannedListRef.current = scannedList;
 
   const playBeep = (frequency = 880) => {
     try {
-      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioContextClass = window.AudioContext || (window as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioContextClass) return;
       const audioCtx = new AudioContextClass();
       const osc = audioCtx.createOscillator();
@@ -84,6 +107,7 @@ export const QrScannerModal: React.FC<Props> = ({
   };
 
   const stopCamera = () => {
+    cameraRequest.current += 1;
     if (animationFrameId.current) {
       cancelAnimationFrame(animationFrameId.current);
       animationFrameId.current = null;
@@ -99,6 +123,7 @@ export const QrScannerModal: React.FC<Props> = ({
 
   const startCamera = async () => {
     stopCamera();
+    const request = cameraRequest.current;
     setCameraError(null);
     setHint(DEFAULT_HINT);
 
@@ -113,17 +138,30 @@ export const QrScannerModal: React.FC<Props> = ({
       };
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (request !== cameraRequest.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
+      // 使用中被拔除或被系統收回
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+        if (streamRef.current !== stream) return;
+        stopCamera();
+        setCameraError('相機已中斷，請按「重新啟動相機」再試一次。');
+      });
 
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         videoRef.current.setAttribute('playsinline', 'true');
         await videoRef.current.play();
+        if (request !== cameraRequest.current) return;
         animationFrameId.current = requestAnimationFrame(tick);
       }
-    } catch (err: any) {
+    } catch (err) {
+      if (request !== cameraRequest.current) return;
       console.warn('Camera access failed:', err);
-      setCameraError('無法存取相機，請確認已允許瀏覽器相機權限，或使用「從相簿/檔案選擇」上傳發票照片。');
+      stopCamera();
+      setCameraError(cameraErrorMessage(err));
     }
   };
 
@@ -170,18 +208,12 @@ export const QrScannerModal: React.FC<Props> = ({
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
       if (ctx && video.videoWidth > 0) {
-        // 只解碼畫面中央（取景框附近）的區域，運算量約為整張畫面的 1/4
-        const fullFrame = decodeCount.current % FULL_FRAME_EVERY === 0;
-        const side = Math.round(Math.min(video.videoWidth, video.videoHeight) * 0.75);
-        const sx = fullFrame ? 0 : Math.round((video.videoWidth - side) / 2);
-        const sy = fullFrame ? 0 : Math.round((video.videoHeight - side) / 2);
-        const sw = fullFrame ? video.videoWidth : side;
-        const sh = fullFrame ? video.videoHeight : side;
-        canvas.width = sw;
-        canvas.height = sh;
-        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+        const { x, y, w, h } = liveAreaRect(LIVE_AREAS[decodeCount.current % LIVE_AREAS.length], video.videoWidth, video.videoHeight);
+        canvas.width = w;
+        canvas.height = h;
+        ctx.drawImage(video, x, y, w, h, 0, 0, w, h);
 
-        const imageData = ctx.getImageData(0, 0, sw, sh);
+        const imageData = ctx.getImageData(0, 0, w, h);
         const code = jsQR(imageData.data, imageData.width, imageData.height, {
           inversionAttempts: 'dontInvert'
         });
@@ -189,7 +221,7 @@ export const QrScannerModal: React.FC<Props> = ({
         if (code && code.data) {
           const parsed = parseTaiwanInvoiceQR(code.data);
           if (parsed?.isRightSide) {
-            setHint({ text: '⚠️ 偵測到右側商品明細，請對準「左側」QR Code', tone: 'warn' });
+            setHint({ text: '⚠️ 這是右側的明細 QR Code，請對準「左側」QR Code', tone: 'warn' });
           } else if (parsed?.data && parsed.data.invoiceNumber) {
             if (handleInvoice(parsed.data)) return;
           } else if (!parsed) {
@@ -204,42 +236,78 @@ export const QrScannerModal: React.FC<Props> = ({
   };
 
   useEffect(() => {
+    openSession.current += 1;
     if (isOpen) {
       setScannedList([]);
+      setIsProcessingFile(false);
       lastScan.current = null;
       startCamera();
     } else {
       stopCamera();
     }
     return () => {
+      openSession.current += 1;
       stopCamera();
+    };
+  }, [isOpen]);
+
+  // 鍵盤與報讀軟體：開啟時焦點移進視窗、Tab 只在視窗內循環、Esc 關閉，關閉後焦點回到原本的按鈕；背景不捲動
+  useEffect(() => {
+    if (!isOpen) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialogRef.current?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+      const items = [...dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([type="file"])')];
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      const outside = !dialogRef.current.contains(active) || active === dialogRef.current;
+      if (event.shiftKey ? outside || active === first : outside || active === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus?.();
     };
   }, [isOpen]);
 
   const toggleContinuous = () => {
     const next = !continuous;
     setContinuous(next);
-    try {
-      localStorage.setItem(CONTINUOUS_KEY, String(next));
-    } catch {}
+    writeLocal(CONTINUOUS_KEY, String(next));
   };
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const session = openSession.current;
+    const isCancelled = () => session !== openSession.current;
 
     setIsProcessingFile(true);
-    setHint({ text: '正在分析發票 QR Code...', tone: 'normal' });
+    setHint({ text: '正在讀取照片中的 QR Code…', tone: 'normal' });
 
     try {
       const qrText = await decodeQRFromImage(file);
+      if (isCancelled()) return;
       if (qrText) {
         const parsed = parseTaiwanInvoiceQR(qrText);
         if (parsed?.data && parsed.data.invoiceNumber) {
           handleInvoice(parsed.data);
           return;
         } else if (parsed?.isRightSide) {
-          setHint({ text: '這張照片辨識到的是「右側」明細 QR Code，請改拍包含「左側」QR Code 的照片。', tone: 'warn' });
+          setHint({ text: '照片中只讀到「右側」的明細 QR Code，請改拍「左側」QR Code。', tone: 'warn' });
           return;
         } else if (!parsed && !hasApiKey) {
           setHint({ text: NOT_INVOICE_QR_HINT, tone: 'warn' });
@@ -249,8 +317,9 @@ export const QrScannerModal: React.FC<Props> = ({
 
       // 未找到 QR Code
       if (hasApiKey && onFallbackToAi) {
-        setHint({ text: '未偵測到 QR Code，正在使用 Gemini AI 辨識圖片...', tone: 'normal' });
-        const error = await onFallbackToAi(file);
+        setHint({ text: '找不到 QR Code，正在用 Gemini AI 辨識圖片…', tone: 'normal' });
+        const error = await onFallbackToAi(file, isCancelled);
+        if (isCancelled()) return;
         if (error) {
           setHint({ text: error, tone: 'warn' });
         } else {
@@ -258,13 +327,15 @@ export const QrScannerModal: React.FC<Props> = ({
           onClose();
         }
       } else {
-        setHint({ text: '照片中未偵測到電子發票 QR Code，請對準「左側」QR Code 重試，或關閉視窗手動輸入號碼。', tone: 'warn' });
+        setHint({ text: '照片中找不到電子發票 QR Code。請靠近「左側」QR Code 重拍，或關閉視窗直接輸入號碼。', tone: 'warn' });
       }
     } catch (err) {
       console.error(err);
-      setHint({ text: '圖片解析失敗，請重新嘗試。', tone: 'warn' });
+      if (!isCancelled()) {
+        setHint({ text: err instanceof UnreadableImageError ? err.message : '讀取照片失敗，請再試一次。', tone: 'warn' });
+      }
     } finally {
-      setIsProcessingFile(false);
+      if (!isCancelled()) setIsProcessingFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -274,13 +345,13 @@ export const QrScannerModal: React.FC<Props> = ({
   const winCount = scannedList.filter(item => item.result?.isMatch).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in" role="dialog" aria-modal="true" aria-label="掃描電子發票 QR Code">
+    <div ref={dialogRef} tabIndex={-1} className="outline-none fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in" role="dialog" aria-modal="true" aria-label="掃描電子發票 QR Code">
       <div className="bg-gray-900 w-full max-w-md max-h-full rounded-2xl overflow-hidden shadow-2xl border border-gray-800 flex flex-col relative">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-800 text-white">
           <div className="flex items-center space-x-2">
             <span className={`w-2.5 h-2.5 rounded-full ${cameraError ? 'bg-gray-500' : 'bg-green-500 animate-pulse'}`} aria-hidden="true"></span>
-            <h3 className="font-bold text-lg">掃描電子發票 QR Code</h3>
+            <h2 className="font-bold text-lg">掃描電子發票 QR Code</h2>
           </div>
           <button
             onClick={onClose}
@@ -350,7 +421,7 @@ export const QrScannerModal: React.FC<Props> = ({
                 {scannedList.map(item => (
                   <li key={item.data.fullNumber || item.data.invoiceNumber} className="flex justify-between text-sm">
                     <span className="font-mono text-gray-200">{item.data.fullNumber || item.data.invoiceNumber}</span>
-                    <span className={item.result?.isMatch ? 'text-amber-300 font-bold' : 'text-gray-500'}>
+                    <span className={item.result?.isMatch ? 'text-amber-300 font-bold' : 'text-gray-400'}>
                       {item.result ? shortResultLabel(item.result) : '—'}
                     </span>
                   </li>
@@ -374,7 +445,7 @@ export const QrScannerModal: React.FC<Props> = ({
               className="flex-1 py-3 px-4 bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors border border-gray-700 active:scale-95"
             >
               <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-              <span>{isProcessingFile ? '讀取圖片中...' : '從相簿/檔案選擇'}</span>
+              <span>{isProcessingFile ? '讀取照片中…' : '從相簿/檔案選擇'}</span>
             </button>
             <button
               type="button"
@@ -385,8 +456,8 @@ export const QrScannerModal: React.FC<Props> = ({
             </button>
           </div>
 
-          <div className="text-center text-xs text-gray-500 mt-1">
-            提示：電子發票有左右兩個 QR Code，掃描「左側」條碼即可自動對獎
+          <div className="text-center text-xs text-gray-400 mt-1">
+            提示：電子發票有左右兩個 QR Code，掃描「左側」那個就會自動對獎
           </div>
         </div>
       </div>

@@ -16,8 +16,7 @@ export interface GmailMessage {
   protectedAttachments?: number;
 }
 
-/** Gmail 授權過期或被撤銷（HTTP 401），需要重新登入 */
-/** expired：授權過期；scope：授權時沒有勾選讀取郵件的權限 */
+/** 需要重新登入 Gmail。expired：授權過期或被撤銷（HTTP 401）；scope：授權時沒有勾選讀取郵件的權限 */
 export class GmailAuthError extends Error {
   kind: 'expired' | 'scope';
   constructor(message = 'Gmail 授權已過期，請重新連結 Gmail。', kind: 'expired' | 'scope' = 'expired') {
@@ -46,9 +45,10 @@ const gmailFetch = async (url: string): Promise<Response> => {
     throw new GmailAuthError();
   }
   if (response.status === 403) {
-    // 權限不足（授權時取消勾選讀取郵件）和用量限制都是 403，看錯誤內容區分
+    // 權限不足（授權時取消勾選讀取郵件）、用量限制、API 未啟用都是 403，且 status 都可能是 PERMISSION_DENIED，
+    // 只有權限不足的訊息含 insufficient
     const body = await response.text().catch(() => '');
-    if (/insufficient|PERMISSION_DENIED/i.test(body)) {
+    if (/insufficient/i.test(body)) {
       accessToken = null;
       throw new GmailAuthError(GMAIL_SCOPE_MISSING_MESSAGE, 'scope');
     }
@@ -101,10 +101,16 @@ export interface InvoiceNumberMatches {
   loose: InvoiceNumber[];
 }
 
+/** 去掉 HTML 標籤。用 [^<>] 讓內容有大量「<」時也只需掃過一次 */
+const stripTags = (html: string): string => html.replace(/<[^<>]*>/g, ' ');
+
+/** 連續空白併成一格：避免惡意信件用大量空白讓下面的比對花費數分鐘、卡住網頁 */
+const collapseSpaces = (text: string): string => text.replace(/\s+/g, ' ');
+
 export const findInvoiceNumbers = (text: string): InvoiceNumberMatches => {
   const result: InvoiceNumberMatches = { labelled: [], loose: [] };
   if (!text) return result;
-  const normalized = text.toUpperCase().replace(/&NBSP;|&#160;/g, ' ');
+  const normalized = collapseSpaces(text.toUpperCase().replace(/&NBSP;|&#160;/g, ' '));
 
   // Accept a number without its prefix only when it follows an invoice label.
   for (const match of normalized.matchAll(/(?:電子)?發票(?:字軌)?號碼\s*[:：]?\s*(?:([A-Z]{2})\s*[-－]?\s*)?(\d{8})(?!\d)/g)) {
@@ -151,8 +157,9 @@ const toInvoiceDate = (match: RegExpMatchArray | null): string | undefined => {
  * 找出「發票日期／開立日期」等標示後的日期，或緊接在發票號碼後面的日期，回傳 YYYY/MM/DD。
  * 支援西元與民國年。
  */
-export const extractInvoiceDateFromText = (text: string): string | undefined => {
-  if (!text) return undefined;
+export const extractInvoiceDateFromText = (rawText: string): string | undefined => {
+  if (!rawText) return undefined;
+  const text = collapseSpaces(rawText);
   const labelled = text.match(/(?:\u767c\u7968|\u958b\u7acb|\u4ea4\u6613|\u6d88\u8cbb)(?:\u65e5\u671f|\u6642\u9593)\s*[:\uff1a]?\s*(\d{3,4})\s*[\/\-.\u5e74]\s*(\d{1,2})\s*[\/\-.\u6708]\s*(\d{1,2})/);
   // 沒有標示時，接受緊接在發票號碼後面的日期（例如 momo：「EQ-32140849 2026-10-19」）
   const afterNumber = text.match(/(?<![A-Za-z0-9])[A-Za-z]{2}\s*[-\uff0d]?\s*\d{8}\s+(\d{4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})(?!\d)/);
@@ -229,7 +236,7 @@ const getPayloadTexts = (payload: any): string[] => {
     const mimeType = part.mimeType || '';
     const data = part.body?.data;
     if (data && (mimeType.startsWith('text/plain') || mimeType.startsWith('text/html'))) {
-      texts.push(decodeBase64Url(data).replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' '));
+      texts.push(stripTags(decodeBase64Url(data)).replace(/&nbsp;|&#160;/gi, ' '));
     }
   }
   return texts;
@@ -247,7 +254,7 @@ const findInvoicesInPayloadText = (payload: any): InvoiceNumberMatches[] => {
     const data = part.body?.data;
     if (data && (mimeType.startsWith('text/plain') || mimeType.startsWith('text/html'))) {
       const decoded = decodeBase64Url(data);
-      matches.push(findInvoiceNumbers(decoded.replace(/<[^>]*>/g, ' ')));
+      matches.push(findInvoiceNumbers(stripTags(decoded)));
     }
   }
   return matches;

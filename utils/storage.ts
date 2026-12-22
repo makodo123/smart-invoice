@@ -1,10 +1,12 @@
 import { HistoryItem, InvoiceData } from '../types';
+import { readLocal, removeLocal, writeLocal } from './localStore';
 
 const KEY = 'invoice_history';
 const DATA_KEY = 'smart_invoice_data';
 // 連續對獎時每張發票都記一筆，上限要夠放一整疊；滿了先刪最舊的未中獎紀錄
 export const HISTORY_LIMIT = 300;
-const INVOICE_DATA_LIMIT = 100;
+// 與歷史紀錄相同，掃描一整疊發票時匯出才不會少
+const INVOICE_DATA_LIMIT = HISTORY_LIMIT;
 
 /** 歷史紀錄或記帳資料變動時發出，讓不同區塊（手動對獎、Gmail）同步顯示 */
 export const STORAGE_CHANGE_EVENT = 'smart-invoice-storage-change';
@@ -13,26 +15,26 @@ const notifyChange = () => {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(STORAGE_CHANGE_EVENT));
 };
 
-const readList = <T,>(key: string): T[] => {
+/** 讀取清單並略過格式不符的項目，避免一筆損壞的資料讓整個網站打不開 */
+const readList = <T,>(key: string, isValid: (value: T) => boolean): T[] => {
   try {
-    const item = localStorage.getItem(key);
-    const parsed = item ? JSON.parse(item) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    const item = readLocal(key);
+    const parsed: unknown = item ? JSON.parse(item) : [];
+    return Array.isArray(parsed) ? parsed.filter(value => value && typeof value === 'object' && isValid(value as T)) : [];
   } catch {
     return [];
   }
 };
 
 const writeList = (key: string, list: unknown[]) => {
-  try {
-    localStorage.setItem(key, JSON.stringify(list));
-  } catch (e) {
-    console.error("Failed to save", key, e);
-  }
+  writeLocal(key, JSON.stringify(list));
   notifyChange();
 };
 
-export const getHistory = (): HistoryItem[] => readList<HistoryItem>(KEY);
+const isHistoryItem = (item: HistoryItem): boolean =>
+  typeof item.number === 'string' && Boolean(item.result) && typeof item.result.prizeType === 'string';
+
+export const getHistory = (): HistoryItem[] => readList<HistoryItem>(KEY, isHistoryItem);
 
 /** 超過上限時，從最舊的開始刪掉未中獎紀錄；中獎（含疑似）紀錄留到最後才刪 */
 export const trimHistory = (list: HistoryItem[], limit = HISTORY_LIMIT): HistoryItem[] => {
@@ -70,7 +72,7 @@ export const addHistoryItems = (items: HistoryItem[]): HistoryItem[] => {
 
 /**
  * 打字時自動存檔：若上一筆是剛剛（editWindowMs 內）輸入、且號碼互為前綴（補字或退格修正），
- * 就更新那一筆，而不是新增一筆。
+ * 就更新那一筆，而不是新增一筆。掃描與 Gmail 的紀錄不會被打字取代。
  */
 export const upsertTypedHistoryItem = (item: HistoryItem, editWindowMs = 10_000): HistoryItem[] => {
   const history = getHistory();
@@ -78,6 +80,7 @@ export const upsertTypedHistoryItem = (item: HistoryItem, editWindowMs = 10_000)
   if (last && isSameCheck(last, item)) return history;
   const isEditOfLast =
     last &&
+    last.source !== 'scan' && last.source !== 'gmail' &&
     item.timestamp - last.timestamp < editWindowMs &&
     (item.number.startsWith(last.number) || last.number.startsWith(item.number));
   const rest = (isEditOfLast ? history.slice(1) : history).filter(existing => !isSameCheck(existing, item));
@@ -86,9 +89,16 @@ export const upsertTypedHistoryItem = (item: HistoryItem, editWindowMs = 10_000)
   return newHistory;
 };
 
-/** 刪除單筆歷史紀錄 */
+/** 刪除單筆歷史紀錄；掃描的發票也一併從匯出清單移除 */
 export const removeHistoryItem = (id: string): HistoryItem[] => {
-  const newHistory = getHistory().filter(item => item.id !== id);
+  const history = getHistory();
+  const removed = history.find(item => item.id === id);
+  if (removed?.source === 'scan') {
+    const list = getInvoiceData();
+    const kept = list.filter(item => !(item.invoiceNumber === removed.number && (item.date || '') === (removed.invoiceDate || '')));
+    if (kept.length !== list.length) writeList(DATA_KEY, kept);
+  }
+  const newHistory = history.filter(item => item.id !== id);
   saveHistoryList(newHistory);
   return newHistory;
 };
@@ -98,13 +108,14 @@ export const saveHistoryList = (list: HistoryItem[]) => {
 };
 
 export const clearHistory = () => {
-  localStorage.removeItem(KEY);
+  removeLocal(KEY);
   notifyChange();
 };
 
 // --- New Storage for Full Invoice Data ---
 
-export const getInvoiceData = (): InvoiceData[] => readList<InvoiceData>(DATA_KEY);
+export const getInvoiceData = (): InvoiceData[] =>
+  readList<InvoiceData>(DATA_KEY, item => typeof item.invoiceNumber === 'string');
 
 const invoiceKey = (item: InvoiceData) => `${item.fullNumber || item.invoiceNumber}|${item.date || ''}`;
 
@@ -123,7 +134,7 @@ export const updateInvoiceResults = (updates: Pick<InvoiceData, 'invoiceNumber' 
   const list = getInvoiceData();
   let changed = false;
   const newList = list.map(item => {
-    const update = updates.find(u => u.invoiceNumber === item.invoiceNumber && u.date === item.date);
+    const update = updates.find(u => u.invoiceNumber === item.invoiceNumber && (u.date || '') === (item.date || ''));
     if (!update) return item;
     changed = true;
     return { ...item, period: update.period, prize: update.prize, prizeAmount: update.prizeAmount };
@@ -132,6 +143,6 @@ export const updateInvoiceResults = (updates: Pick<InvoiceData, 'invoiceNumber' 
 };
 
 export const clearInvoiceData = () => {
-  localStorage.removeItem(DATA_KEY);
+  removeLocal(DATA_KEY);
   notifyChange();
 };

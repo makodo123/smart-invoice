@@ -1,5 +1,6 @@
 import { WinningNumbers, InvoiceData } from '../types';
-import { parsePeriod } from '../utils/period';
+import { parseInvoiceDate, parsePeriod } from '../utils/period';
+import { readLocal, removeLocal, writeLocal } from '../utils/localStore';
 
 const GEMINI_KEY_STORAGE = 'gemini_api_key';
 
@@ -9,30 +10,20 @@ const GEMINI_KEY_STORAGE = 'gemini_api_key';
  */
 export const getGeminiApiKey = (): string => {
   const builtIn = (process.env.API_KEY || process.env.GEMINI_API_KEY || '').trim();
-  if (builtIn) return builtIn;
-  try {
-    return (localStorage.getItem(GEMINI_KEY_STORAGE) || '').trim();
-  } catch {
-    return '';
-  }
+  return builtIn || (readLocal(GEMINI_KEY_STORAGE) || '').trim();
 };
 
 export const hasBuiltInGeminiApiKey = (): boolean =>
   Boolean((process.env.API_KEY || process.env.GEMINI_API_KEY || '').trim());
 
 export const setUserGeminiApiKey = (key: string) => {
-  try {
-    if (key.trim()) localStorage.setItem(GEMINI_KEY_STORAGE, key.trim());
-    else localStorage.removeItem(GEMINI_KEY_STORAGE);
-  } catch (error) {
-    console.warn('Unable to save Gemini API key', error);
-  }
+  if (key.trim()) writeLocal(GEMINI_KEY_STORAGE, key.trim());
+  else removeLocal(GEMINI_KEY_STORAGE);
 };
-
 
 // Bump the key so an older cache (v5 could hold the built-in fallback marked as fresh) is not reused.
 const CACHE_KEY = 'invoice_winning_numbers_cache_v6';
-const CACHE_DURATION = 60 * 60 * 1000; // 1 hour
+export const CACHE_DURATION = 60 * 60 * 1000; // 1 hour
 
 /**
  * live：本次從資料來源取得（或 1 小時內的快取）
@@ -104,7 +95,7 @@ const fixedDigitNumbers = (value: string, digits: number): string[] =>
 const parsePrizeNumbers = (description: string): Record<PrizeLabel, string[]> => {
   const text = toPlainText(description);
   const positions = Array.from(text.matchAll(/(特別獎|特獎|頭獎|增開六獎)[：:]/g));
-  const prizes = Object.fromEntries(labels.map(label => [label, []])) as Record<PrizeLabel, string[]>;
+  const prizes = Object.fromEntries(labels.map(label => [label, [] as string[]])) as Record<PrizeLabel, string[]>;
 
   positions.forEach((match, index) => {
     const label = match[1] as PrizeLabel;
@@ -138,7 +129,8 @@ const fetchText = async (url: string): Promise<string> => {
   try {
     const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.text();
+    // 要等內容下載完才解除逾時，否則伺服器傳到一半停住時會一直等下去
+    return await response.text();
   } finally {
     window.clearTimeout(timeout);
   }
@@ -185,7 +177,7 @@ export const pickNewestFeed = (list: WinningNumbers[][]): WinningNumbers[] =>
 /** 讀取先前下載的獎號（不論是否過期），讓畫面在連線更新前先能使用 */
 export const getCachedWinningNumbers = (): { data: WinningNumbers[]; fetchedAt: number | null } | null => {
   try {
-    const cachedString = localStorage.getItem(CACHE_KEY);
+    const cachedString = readLocal(CACHE_KEY);
     if (!cachedString) return null;
     const { timestamp, data } = JSON.parse(cachedString);
     if (Array.isArray(data) && data.length > 0 && data.every(isWinningNumbers)) {
@@ -202,18 +194,10 @@ export const getCachedWinningNumbers = (): { data: WinningNumbers[]; fetchedAt: 
  */
 export const fetchLatestWinningNumbers = async (forceRefresh = false): Promise<WinningNumbersResult> => {
   if (!forceRefresh) {
-    try {
-      const cachedString = localStorage.getItem(CACHE_KEY);
-      if (cachedString) {
-        const { timestamp, data } = JSON.parse(cachedString);
-        const age = Date.now() - timestamp;
-        if (age < CACHE_DURATION && Array.isArray(data) && data.every(isWinningNumbers)) {
-          return { data, source: 'live', fetchedAt: timestamp };
-        }
-      }
-    } catch (e) {
-      console.warn("Cache read failed", e);
-    }
+    const cached = getCachedWinningNumbers();
+    const age = cached?.fetchedAt ? Date.now() - cached.fetchedAt : -1;
+    // age 為負代表裝置時間曾經調快過，不能當成新資料
+    if (cached && age >= 0 && age < CACHE_DURATION) return { ...cached, source: 'live' };
   }
 
   const TARGET_URL = "https://invoice.etax.nat.gov.tw/invoice.xml";
@@ -223,8 +207,8 @@ export const fetchLatestWinningNumbers = async (forceRefresh = false): Promise<W
   const sourceUrls = [
     `https://raw.githubusercontent.com/makodo123/smart-invoice/main/public/invoice.xml?t=${Date.now()}`,
     `${baseUrl}/invoice.xml`,
-    `${baseUrl}/api/invoice.xml`,
-    '/api/invoice.xml',
+    // 開發伺服器的代理（見 vite.config.ts）；正式版沒有代理，不必送出一定失敗的請求
+    ...(import.meta.env.DEV ? [`${baseUrl}/api/invoice.xml`] : []),
     TARGET_URL,
   ];
 
@@ -249,7 +233,8 @@ export const fetchLatestWinningNumbers = async (forceRefresh = false): Promise<W
     ]);
     const results = pickNewestFeed(received);
     const fetchedAt = Date.now();
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ timestamp: fetchedAt, data: results }));
+    // 存不進去（空間不足、瀏覽器封鎖網站資料）時仍使用剛下載的獎號
+    writeLocal(CACHE_KEY, JSON.stringify({ timestamp: fetchedAt, data: results }));
     return { data: results, source: 'live', fetchedAt };
   } catch {
     // 全部來源失敗，往下改用快取或內建資料
@@ -276,10 +261,21 @@ export const normalizeAiInvoiceNumber = (raw: unknown): { invoiceNumber: string;
   return match[1] ? { invoiceNumber: match[2], fullNumber: match[1] + match[2] } : { invoiceNumber: match[2] };
 };
 
+/** 把 Gemini 的錯誤轉成使用者看得懂、知道下一步的說明 */
+export const aiErrorMessage = (error: unknown): string => {
+  const status = (error as { status?: number })?.status;
+  const text = String((error as { message?: string })?.message ?? '');
+  if (/API[ _]key/i.test(text) || status === 401 || status === 403) return 'Gemini API 金鑰無效或沒有權限，請重新確認金鑰，或直接輸入號碼。';
+  if (status === 429) return 'Gemini API 的用量已達上限，請稍後再試，或直接輸入號碼。';
+  if (status === undefined && error instanceof TypeError) return '連不上 Gemini，請確認網路後再試，或直接輸入號碼。';
+  return 'AI 辨識失敗，請重試或直接輸入號碼。';
+};
+
 /**
- * Analyzes an invoice image using Gemini Flash to extract structured data.
+ * 用 Gemini Flash 讀出發票照片的號碼、日期、金額與商家。
+ * 照片中沒有發票號碼時回傳 null；連線、金鑰或用量問題會丟出錯誤（見 aiErrorMessage）。
  */
-export const analyzeInvoice = async (base64Image: string, mimeType: string): Promise<InvoiceData | null> => {
+export const analyzeInvoice = async (jpegBase64: string): Promise<InvoiceData | null> => {
   if (!hasGeminiApiKey()) {
     console.warn("未設定 Gemini API Key，跳過 AI 圖片解析。");
     return null;
@@ -289,44 +285,44 @@ export const analyzeInvoice = async (base64Image: string, mimeType: string): Pro
   const { GoogleGenAI, ThinkingLevel, Type } = await import('@google/genai');
   const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
 
-  try {
-    const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
-      contents: {
-        parts: [
-          { inlineData: { data: base64Image, mimeType: mimeType } },
-          { text: "請分析這張台灣統一發票，並提取：發票號碼(8碼)、日期(YYYY/MM/DD)、總金額(數字)、商家名稱。找不到發票號碼或總金額時，該欄位填 null。" }
-        ]
-      },
-      config: {
-        // 只是從照片讀出號碼與金額，不需要推理；3.6 Flash 預設會用中等思考，調到最低讓掃描更快
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            invoiceNumber: { type: Type.STRING, nullable: true, description: "Invoice number: 2-letter track prefix (if printed) followed by 8 digits, e.g. AB12345678; null if not found" },
-            date: { type: Type.STRING, description: "Date in YYYY/MM/DD format" },
-            amount: { type: Type.NUMBER, nullable: true, description: "Total amount; null if not found" },
-            storeName: { type: Type.STRING, description: "Store name" }
-          },
-          required: ["invoiceNumber", "amount"]
-        }
+  const response = await ai.models.generateContent({
+    model: "gemini-3.6-flash",
+    contents: {
+      parts: [
+        { inlineData: { data: jpegBase64, mimeType: 'image/jpeg' } },
+        { text: "請分析這張台灣統一發票，並提取：發票號碼(8碼)、日期(YYYY/MM/DD)、總金額(數字)、商家名稱。找不到發票號碼或總金額時，該欄位填 null。" }
+      ]
+    },
+    config: {
+      // 只是從照片讀出號碼與金額，不需要推理；3.6 Flash 預設會用中等思考，調到最低讓掃描更快
+      thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          invoiceNumber: { type: Type.STRING, nullable: true, description: "Invoice number: 2-letter track prefix (if printed) followed by 8 digits, e.g. AB12345678; null if not found" },
+          date: { type: Type.STRING, description: "Date in YYYY/MM/DD format" },
+          amount: { type: Type.NUMBER, nullable: true, description: "Total amount; null if not found" },
+          storeName: { type: Type.STRING, description: "Store name" }
+        },
+        required: ["invoiceNumber", "amount"]
       }
-    });
+    }
+  });
 
-    const text = response.text;
-    if (!text) return null;
-    
-    const data = JSON.parse(text) as InvoiceData;
-    const number = normalizeAiInvoiceNumber(data.invoiceNumber);
-    if (!number) return null;
+  const text = response.text;
+  if (!text) return null;
+  
+  const data = JSON.parse(text) as Partial<InvoiceData>;
+  const number = normalizeAiInvoiceNumber(data.invoiceNumber);
+  if (!number) return null;
 
-    // 找不到金額時用 0，與 QR Code 解析一致（畫面會顯示「無紀錄」）
-    return { ...data, ...number, amount: data.amount ?? 0 };
-
-  } catch (error) {
-    console.error("Error analyzing invoice:", error);
-    return null;
-  }
+  // 找不到金額時用 0，與 QR Code 解析一致（畫面會顯示「無紀錄」）
+  return {
+    ...number,
+    amount: typeof data.amount === 'number' ? data.amount : 0,
+    // 讀不懂的日期不採用，改為比對最近兩期
+    date: data.date && parseInvoiceDate(data.date) ? data.date : '',
+    storeName: data.storeName || undefined,
+  };
 };
