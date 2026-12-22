@@ -37,9 +37,18 @@ export class GoogleLoginUnavailableError extends Error {
 export const GMAIL_SCOPE_MISSING_MESSAGE =
   '授權時沒有勾選讀取 Gmail 郵件的權限，網站讀不到發票通知信。請再按一次「連結 Gmail 並自動對獎」，並在 Google 授權畫面勾選這個權限。';
 
-const gmailFetch = async (url: string): Promise<Response> => {
+/** 單一請求最久等待時間（含下載內容），避免一封信卡住整個掃描 */
+const REQUEST_TIMEOUT_MS = 30_000;
+/** Google 暫時忙碌或用量限制時，等一下再試；仍失敗才算讀取失敗 */
+const RETRY_DELAYS_MS = [1000, 3000];
+
+const gmailFetch = async (url: string, attempt = 0): Promise<Response> => {
   if (!accessToken) throw new GmailAuthError();
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  let isBusy = response.status === 429 || response.status >= 500;
   if (response.status === 401) {
     accessToken = null;
     throw new GmailAuthError();
@@ -52,6 +61,11 @@ const gmailFetch = async (url: string): Promise<Response> => {
       accessToken = null;
       throw new GmailAuthError(GMAIL_SCOPE_MISSING_MESSAGE, 'scope');
     }
+    isBusy = /rateLimitExceeded/i.test(body);
+  }
+  if (isBusy && attempt < RETRY_DELAYS_MS.length) {
+    await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    return gmailFetch(url, attempt + 1);
   }
   if (!response.ok) {
     // HTTP/2 回應沒有 statusText，所以一定要附上狀態碼
@@ -370,16 +384,19 @@ export const requestAccessToken = () => {
   }
 };
 
+const REVOKE_TIMEOUT_MS = 5000;
+
 /** Remove the in-memory token and revoke the user's consent with Google. */
 export const revokeAccessToken = async (): Promise<void> => {
-  if (!accessToken || !(window as any).google) {
-    accessToken = null;
-    return;
-  }
+  const token = accessToken;
+  accessToken = null;
+  if (!token || !(window as any).google) return;
 
   await new Promise<void>((resolve, reject) => {
-    google.accounts.oauth2.revoke(accessToken, (response: any) => {
-      accessToken = null;
+    // 離線時 Google 元件可能不會回應
+    const timer = setTimeout(() => reject(new Error('Revoke timed out')), REVOKE_TIMEOUT_MS);
+    google.accounts.oauth2.revoke(token, (response: any) => {
+      clearTimeout(timer);
       if (response?.error) {
         reject(new Error(response.error_description || response.error));
         return;

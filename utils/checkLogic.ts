@@ -1,5 +1,5 @@
 import { WinningNumbers, PrizeType, CheckResult } from '../types';
-import { findPeriodIndexForDate, formatMonthDay, getComparePeriods, isClaimExpired, parseInvoiceDate, parsePeriod, periodOfDate } from './period';
+import { drawStatus, findPeriodIndexForDate, formatMonthDay, getComparePeriods, isClaimExpired, parseInvoiceDate, parsePeriod, periodOfDate } from './period';
 
 const getPrizeAmount = (type: PrizeType): number => {
   switch (type) {
@@ -178,6 +178,8 @@ export const checkAgainstPeriods = (
   winningNumbersList: WinningNumbers[],
   selectedIndex: number,
   invoiceDate?: string,
+  /** 除了選取的期別，另外也要比對的期別 */
+  alsoPeriods: string[] = [],
 ): CheckResult[] => {
   if (winningNumbersList.length === 0) return [];
 
@@ -194,12 +196,15 @@ export const checkAgainstPeriods = (
       periodUnknown: true,
       awaitingDraw,
       description: awaitingDraw
-        ? `這張發票（${invoiceDate}）屬於 ${awaitingDraw.period}，尚未開獎，將於 ${awaitingDraw.drawDate} 開獎。開獎後網站會自動幫這張發票重新對獎。`
+        ? drawStatus(periodOfDate(date).drawDate) === 'drawn'
+          ? `這張發票（${invoiceDate}）屬於 ${awaitingDraw.period}，已於 ${awaitingDraw.drawDate} 開獎，但目前還沒有這期的獎號。取得新獎號後，網站會自動幫這張發票重新對獎。`
+          : `這張發票（${invoiceDate}）屬於 ${awaitingDraw.period}，尚未開獎，將於 ${awaitingDraw.drawDate} 開獎。開獎後網站會自動幫這張發票重新對獎。`
         : `這張發票（${invoiceDate}）的期別不在目前的獎號資料中，可能已超過領獎期限。`,
     }];
   }
 
-  return getComparePeriods(winningNumbersList, selectedIndex).map(winning =>
-    checkInvoice(num, winning, winningNumbersList.indexOf(winning) === 0)
-  );
+  const compared = getComparePeriods(winningNumbersList, selectedIndex);
+  return winningNumbersList
+    .filter(winning => compared.includes(winning) || alsoPeriods.includes(winning.period))
+    .map(winning => checkInvoice(num, winning, winningNumbersList.indexOf(winning) === 0));
 };

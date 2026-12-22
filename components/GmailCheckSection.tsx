@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { WinningNumbers, CheckResult, PrizeType, HistoryItem } from '../types';
+import { WinningNumbers, CheckResult, PrizeType } from '../types';
 import { awaitingDrawOf, checkInvoice, pickBestResult, resultLabel } from '../utils/checkLogic';
 import { addHistoryItems } from '../utils/storage';
 import {
@@ -31,6 +31,35 @@ const LOGIN_FAILURE_MESSAGES: Record<LoginFailure, string> = {
 };
 const SCAN_CONCURRENCY = 5;
 
+interface ScanEntry {
+  msg: GmailMessage;
+  check: CheckResult;
+  emailTs: number;
+  /** 發票 8 碼；信中讀不到發票號碼時沒有 */
+  number?: string;
+}
+
+interface Scan {
+  stopped: boolean;
+  stop: () => void;
+  /** 按下停止時完成，讓掃描不必等還沒回應的請求 */
+  whenStopped: Promise<null>;
+}
+
+const createScan = (): Scan => {
+  let resolveStopped: (value: null) => void = () => {};
+  const whenStopped = new Promise<null>(resolve => { resolveStopped = resolve; });
+  const scan: Scan = {
+    stopped: false,
+    whenStopped,
+    stop: () => {
+      scan.stopped = true;
+      resolveStopped(null);
+    },
+  };
+  return scan;
+};
+
 const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) => {
   const [clientId, setClientId] = useState('');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -52,7 +81,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
   const [scannedRange, setScannedRange] = useState('');
   const online = useOnline();
   // 目前這次掃描；stopped 為 true 時在讀完手上這批信後停止
-  const currentScan = useRef<{ stopped: boolean } | null>(null);
+  const currentScan = useRef<Scan | null>(null);
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
 
@@ -113,18 +142,19 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
   };
 
   const stopScanning = () => {
-    if (currentScan.current) currentScan.current.stopped = true;
+    currentScan.current?.stop();
   };
 
   const handleDisconnect = async () => {
     stopScanning();
     try {
       await revokeAccessToken();
-      setIsLoggedIn(false);
       setNotice('已中斷 Gmail 授權。找到的中獎發票仍保留在歷史紀錄。');
     } catch (error) {
       console.error('Failed to revoke Gmail access', error);
-      setNotice('無法中斷 Google 授權，請稍後再試。');
+      setNotice('這個網站已登出 Gmail，但無法通知 Google 取消授權。要完全取消，請到 Google 帳戶的「第三方應用程式和服務」移除。');
+    } finally {
+      setIsLoggedIn(false);
     }
   };
 
@@ -168,7 +198,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       return;
     }
     if (currentScan.current) return;
-    const scan = { stopped: false };
+    const scan = createScan();
     currentScan.current = scan;
     setNotice(null);
 
@@ -195,9 +225,13 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     setScanProgress(`正在搜尋「${rangeLabel}」的發票（最多 ${MAX_SCAN_MESSAGES} 封）…`);
 
     // 掃描中斷（授權過期、按下停止）時，已找到的中獎發票仍要存進歷史紀錄
-    const newHistoryItems: HistoryItem[] = [];
+    const entries = new Map<string, ScanEntry>();
     try {
-      const messages = await fetchInvoiceEmails(query, MAX_SCAN_MESSAGES);
+      const messages = await Promise.race([fetchInvoiceEmails(query, MAX_SCAN_MESSAGES), scan.whenStopped]);
+      if (!messages) {
+        setScanProgress('已停止掃描。');
+        return;
+      }
       
       if (messages.length === 0) {
         setScanProgress(`在區間 ${rangeLabel} 找不到符合的信件。若有填「進階搜尋設定」，請檢查標籤與搜尋條件。`);
@@ -208,16 +242,18 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       
       let processed = 0;
       let validDateCount = 0;
-      let invoiceCount = 0;
       let attachmentErrors = 0;
       let protectedCount = 0;
-      const matchingResults: {msg: GmailMessage, check: CheckResult}[] = [];
-      const scanLog: {msg: GmailMessage, check: CheckResult}[] = [];
-      const seenInvoiceNumbers = new Set<string>();
+      const invoicesFound = () => [...entries.values()].filter(entry => entry.number);
+      const winningEntries = () => [...entries.values()].filter(entry => entry.check.isMatch);
 
       for (let index = 0; index < messages.length && !scan.stopped; index += SCAN_CONCURRENCY) {
         const batch = messages.slice(index, index + SCAN_CONCURRENCY);
-        const detailsList = await Promise.allSettled(batch.map(message => fetchMessageDetails(message.id)));
+        const detailsList = await Promise.race([
+          Promise.allSettled(batch.map(message => fetchMessageDetails(message.id))),
+          scan.whenStopped,
+        ]);
+        if (!detailsList) break;
 
         for (const detailResult of detailsList) {
           processed++;
@@ -239,41 +275,34 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
           protectedCount += details.protectedAttachments || 0;
           const invoices = details.invoices || [];
           if (invoices.length === 0) {
-            scanLog.push({ msg: { ...details, fullNumber: '未解析' }, check: { isMatch: false, prizeType: PrizeType.None, amount: 0 } });
+            entries.set(`message:${details.id}`, {
+              msg: { ...details, fullNumber: '未解析' }, check: { isMatch: false, prizeType: PrizeType.None, amount: 0 }, emailTs,
+            });
           }
 
           for (const invoice of invoices) {
-            // 同一張發票可能出現在多封信（通知信、開立信），只列一次、只算一張
-            if (seenInvoiceNumbers.has(invoice.fullNumber)) continue;
-            seenInvoiceNumbers.add(invoice.fullNumber);
-            invoiceCount++;
-
-            const invoiceMsg = { ...details, ...invoice };
-            const bestResult = checkInvoiceForMessage(invoice.parsedNumber, details.invoiceDate, emailTs, scanPeriods);
-
-            if (bestResult.isMatch) {
-              matchingResults.push({ msg: invoiceMsg, check: bestResult });
-              newHistoryItems.push({
-                id: `${Date.now()}-${Math.random()}`,
-                number: invoice.parsedNumber,
-                timestamp: emailTs,
-                result: bestResult,
-                source: 'gmail',
-                invoiceDate: details.invoiceDate,
-              });
-            }
-            scanLog.push({ msg: invoiceMsg, check: bestResult });
+            // 同一張發票可能出現在多封信（通知信、開立信），只列一次、只算一張。
+            // 以寫明發票日期的信為準；都沒寫時用最早收到的信，後來的通知信可能已經跨到下一期
+            const known = entries.get(invoice.fullNumber);
+            if (known && (known.msg.invoiceDate || (!details.invoiceDate && known.emailTs <= emailTs))) continue;
+            entries.set(invoice.fullNumber, {
+              msg: { ...details, ...invoice },
+              check: checkInvoiceForMessage(invoice.parsedNumber, details.invoiceDate, emailTs, scanPeriods),
+              emailTs,
+              number: invoice.parsedNumber,
+            });
           }
         }
 
-        setResults([...matchingResults]);
-        setScannedLog([...scanLog]);
+        setResults(winningEntries());
+        setScannedLog([...entries.values()]);
         setScannedCount(validDateCount);
-        setScanProgress(`正在處理 (${processed}/${messages.length})，找到 ${invoiceCount} 張發票…`);
+        setScanProgress(`正在處理 (${processed}/${messages.length})，找到 ${invoicesFound().length} 張發票…`);
       }
 
-      const expiredWins = matchingResults.filter(item => item.check.period && isClaimExpired(item.check.period)).length;
-      setScanProgress(`${scan.stopped ? `已停止掃描（${processed}/${messages.length}）。` : '掃描完成！'}讀了 ${validDateCount} 封信，找到 ${invoiceCount} 張發票，其中 ${matchingResults.length} 張中獎或疑似中獎${expiredWins ? `（${expiredWins} 張已過領獎期限）` : ''}。${attachmentErrors ? ` 有 ${attachmentErrors} 封信件或附件讀取失敗。` : ''}${protectedCount ? ` 略過 ${protectedCount} 個有密碼的 PDF（通常是帳單，不是發票）。` : ''}${messages.length === MAX_SCAN_MESSAGES ? ' 已達掃描上限，可能還有沒掃描到的信件。' : ''}`);
+      const wins = winningEntries();
+      const expiredWins = wins.filter(item => item.check.period && isClaimExpired(item.check.period)).length;
+      setScanProgress(`${scan.stopped ? `已停止掃描（${processed}/${messages.length}）。` : '掃描完成！'}讀了 ${validDateCount} 封信，找到 ${invoicesFound().length} 張發票，其中 ${wins.length} 張中獎或疑似中獎${expiredWins ? `（${expiredWins} 張已過領獎期限）` : ''}。${attachmentErrors ? ` 有 ${attachmentErrors} 封信件或附件讀取失敗。` : ''}${protectedCount ? ` 略過 ${protectedCount} 個有密碼的 PDF（通常是帳單，不是發票）。` : ''}${messages.length === MAX_SCAN_MESSAGES ? ' 已達掃描上限，可能還有沒掃描到的信件。' : ''}`);
 
     } catch (e) {
       // 掃描途中按「中斷連線」會讓後續請求授權失敗，這是預期的，不顯示「授權已過期」
@@ -288,13 +317,16 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         setNotice(e.kind === 'scope' ? e.message : 'Gmail 授權已過期（約 1 小時），請按「連結 Gmail 並自動對獎」重新授權。');
       } else {
         // fetch 在連不上網路時丟出 TypeError，訊息是英文的「Failed to fetch」
-        setScanProgress(e instanceof TypeError
+        setScanProgress(e instanceof TypeError || (e instanceof DOMException && e.name === 'TimeoutError')
           ? '無法連線到 Gmail，請確認網路後再掃描一次。'
           : `掃描時發生錯誤：${e instanceof Error ? e.message : '不明原因'}`);
       }
     } finally {
       // 寫入前重新讀取歷史紀錄，不會覆蓋掃描期間手動對獎的紀錄
-      addHistoryItems(newHistoryItems);
+      addHistoryItems([...entries.values()].flatMap(({ msg, check, emailTs, number }) => (number && check.isMatch ? [{
+        id: `${Date.now()}-${Math.random()}`, number, timestamp: emailTs, result: check,
+        source: 'gmail' as const, invoiceDate: msg.invoiceDate,
+      }] : [])));
       currentScan.current = null;
       setIsScanning(false);
     }

@@ -21,7 +21,7 @@ const checkedPeriodsOf = (item: HistoryItem): string[] =>
  *
  * - 掃描時有發票日期、但當時該期尚未開獎（期別不明）：開獎後改用該期獎號對獎。
  * - 沒有發票日期（手動輸入）：發票在輸入當下就已存在，所以屬於「開始日不晚於輸入時間」的期別。
- *   當時還沒開獎、現在已有獎號的這些期別，補比對一次，取最好的結果。
+ *   當時還沒開獎、或已開獎但還沒取得獎號（離線、來源較晚更新）的這些期別，補比對一次，取最好的結果。
  * - Gmail 掃描的紀錄在掃描時已依日期確定期別，不重新對獎。
  */
 export const recheckHistoryItem = (item: HistoryItem, list: WinningNumbers[], now = Date.now()): { item: HistoryItem; changed: boolean } => {
@@ -43,12 +43,14 @@ export const recheckHistoryItem = (item: HistoryItem, list: WinningNumbers[], no
   }
 
   const checked = checkedPeriodsOf(item);
+  const latestThen = item.latestPeriod ? parsePeriod(item.latestPeriod) : null;
   const pending = list.filter(winning => {
     if (checked.includes(winning.period)) return false;
     const range = parsePeriod(winning.period);
     const claim = getClaimWindow(winning.period);
-    // 期別在輸入前就開始，且輸入時尚未開獎（開獎日當天結束前都算尚未公布）
-    return Boolean(range && claim && range.start.getTime() <= item.timestamp && item.timestamp < claim.drawDate.getTime() + DAY_MS);
+    if (!range || !claim || range.start.getTime() > item.timestamp) return false;
+    // 期別在輸入前就開始，且輸入時尚未開獎（開獎日當天結束前都算尚未公布），或當時的獎號資料還沒有這一期
+    return item.timestamp < claim.drawDate.getTime() + DAY_MS || Boolean(latestThen && range.start > latestThen.start);
   });
   if (pending.length === 0) return { item, changed: false };
 

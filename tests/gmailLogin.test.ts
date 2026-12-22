@@ -100,6 +100,60 @@ describe('Gmail 登入', () => {
     expect(error.message).toContain('HTTP 403');
   });
 
+  const loggedIn = async () => {
+    const getConfig = mockGoogle(true);
+    const gmail = await loadGmail();
+    gmail.initTokenClient('id', () => {});
+    getConfig().callback({ access_token: 'tok' });
+    return gmail;
+  };
+  const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
+
+  test('Google 暫時忙碌（429、5xx、用量限制）：等一下重試；一直失敗才回報', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const gmail = await loggedIn();
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(reply(429))
+        .mockResolvedValueOnce(reply(403, { error: { errors: [{ reason: 'userRateLimitExceeded' }] } }))
+        .mockResolvedValueOnce(reply(200, { messages: [{ id: 'a' }] }));
+      vi.stubGlobal('fetch', fetchMock);
+      const ok = gmail.fetchInvoiceEmails('q');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await ok).toEqual([{ id: 'a' }]);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+
+      const down = vi.fn(async () => reply(503));
+      vi.stubGlobal('fetch', down);
+      const failed = gmail.fetchInvoiceEmails('q').catch(e => e);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect((await failed).message).toContain('HTTP 503');
+      expect(down).toHaveBeenCalledTimes(3);
+
+      const notFound = vi.fn(async () => reply(404));
+      vi.stubGlobal('fetch', notFound);
+      await gmail.fetchInvoiceEmails('q').catch(() => {});
+      expect(notFound).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('中斷連線時 Google 沒有回應：不會一直等，並且立刻登出', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const gmail = await loggedIn();
+      (globalThis as any).google.accounts.oauth2.revoke = () => {};
+      const result = gmail.revokeAccessToken().catch(e => e);
+      await expect(gmail.fetchInvoiceEmails('q')).rejects.toBeInstanceOf(gmail.GmailAuthError);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(await result).toBeInstanceOf(Error);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('其他 403（例如用量限制）維持一般錯誤', async () => {
     const getConfig = mockGoogle(true);
     const gmail = await loadGmail();

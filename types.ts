@@ -40,6 +40,7 @@ export interface HistoryItem {
   source?: 'manual' | 'scan' | 'gmail';
   invoiceDate?: string; // YYYY/MM/DD，掃描時取得，用來在開獎後重新對獎
   checkedPeriods?: string[]; // 已比對過的期別
+  latestPeriod?: string; // 對獎當時獎號資料的最新一期，之後才取得的期別要補比對
   recheckedAt?: number; // 新一期開獎後自動重新對獎、結果有變動的時間
 }
 

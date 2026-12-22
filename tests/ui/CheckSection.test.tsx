@@ -175,7 +175,7 @@ describe('歷史紀錄', () => {
     renderSection();
     const [row] = historyRows();
     expect(within(row).getByText('待 1/25 開獎')).toBeInTheDocument();
-    expect(within(row).getByText('· 115年 11~12月（尚未開獎）')).toBeInTheDocument();
+    expect(within(row).getByText('· 115年 11~12月（尚無獎號）')).toBeInTheDocument();
     expect(within(row).queryByText(/屬於/)).not.toBeInTheDocument();
   });
 
@@ -359,6 +359,32 @@ describe('尚未開獎的下一期', () => {
     vi.setSystemTime(new Date(2026, 10, 26, 9, 0));
     renderSection();
     expect(screen.getByText('115年 09~10月 已於 11/25 開獎，請按下方「更新號碼」取得最新獎號。')).toBeInTheDocument();
+  });
+});
+
+describe('鍵盤刪除紀錄', () => {
+  test('焦點移到下一筆，刪完後回到輸入框', () => {
+    renderSection();
+    ['123', '456'].forEach(typeNumber);
+    const buttons = () => screen.getAllByRole('button', { name: /這筆紀錄$/ });
+    buttons()[0].focus();
+    fireEvent.click(buttons()[0]);
+    expect(buttons()).toHaveLength(1);
+    expect(buttons()[0]).toHaveFocus();
+    fireEvent.click(buttons()[0]);
+    expect(screen.getByLabelText('發票號碼')).toHaveFocus();
+  });
+});
+
+describe('等待輸入完整號碼時切換期別', () => {
+  test('仍比對原本對中的那一期，不會變成未中獎', () => {
+    const { rerender } = render(<CheckSection winningNumbersList={LIST} selectedIndex={0} />);
+    typeNumber('835'); // 7–8 月期頭獎末 3 碼
+    rerender(<CheckSection winningNumbersList={LIST} selectedIndex={1} />);
+    typeNumber('54348835');
+    const saved = JSON.parse(localStorage.getItem('invoice_history')!);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ number: '54348835', result: { isMatch: true, period: '115年 07~08月' } });
   });
 });
 

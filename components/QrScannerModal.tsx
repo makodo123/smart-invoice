@@ -346,9 +346,9 @@ export const QrScannerModal: React.FC<Props> = ({
 
   return (
     <div ref={dialogRef} tabIndex={-1} className="outline-none fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in" role="dialog" aria-modal="true" aria-label="掃描電子發票 QR Code">
-      <div className="bg-gray-900 w-full max-w-md max-h-full rounded-2xl overflow-hidden shadow-2xl border border-gray-800 flex flex-col relative">
+      <div className="bg-gray-900 w-full max-w-md landscape-phone:max-w-3xl max-h-full rounded-2xl overflow-hidden shadow-2xl border border-gray-800 flex flex-col relative">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-800 text-white">
+        <div className="flex items-center justify-between px-5 py-4 landscape-phone:py-2 border-b border-gray-800 text-white">
           <div className="flex items-center space-x-2">
             <span className={`w-2.5 h-2.5 rounded-full ${cameraError ? 'bg-gray-500' : 'bg-green-500 animate-pulse'}`} aria-hidden="true"></span>
             <h2 className="font-bold text-lg">掃描電子發票 QR Code</h2>
@@ -362,102 +362,104 @@ export const QrScannerModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Viewfinder area */}
-        <div className="relative aspect-[4/3] bg-black overflow-hidden flex items-center justify-center shrink-0">
-          <video
-            ref={videoRef}
-            className="w-full h-full object-cover"
-            autoPlay
-            muted
-            playsInline
-          />
-          <canvas ref={canvasRef} className="hidden" />
+        <div className="flex flex-col landscape-phone:flex-row min-h-0">
+          {/* Viewfinder area */}
+          <div className="relative aspect-[4/3] landscape-phone:aspect-auto landscape-phone:w-1/2 bg-black overflow-hidden flex items-center justify-center shrink-0">
+            <video
+              ref={videoRef}
+              className="w-full h-full object-cover landscape-phone:absolute landscape-phone:inset-0"
+              autoPlay
+              muted
+              playsInline
+            />
+            <canvas ref={canvasRef} className="hidden" />
 
-          {/* Scanner Overlay Box */}
-          <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-            <div className="w-56 h-56 border-2 border-indigo-400/80 rounded-2xl relative shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]">
-              {/* Corner accents */}
-              <div className="absolute -top-1 -left-1 w-6 h-6 border-t-4 border-l-4 border-indigo-500 rounded-tl-lg"></div>
-              <div className="absolute -top-1 -right-1 w-6 h-6 border-t-4 border-r-4 border-indigo-500 rounded-tr-lg"></div>
-              <div className="absolute -bottom-1 -left-1 w-6 h-6 border-b-4 border-l-4 border-indigo-500 rounded-bl-lg"></div>
-              <div className="absolute -bottom-1 -right-1 w-6 h-6 border-b-4 border-r-4 border-indigo-500 rounded-br-lg"></div>
-              {/* Scanning laser beam animation */}
-              <div className="w-full h-0.5 bg-gradient-to-r from-transparent via-indigo-400 to-transparent shadow-[0_0_8px_rgba(99,102,241,0.8)] absolute top-0 animate-[scan_2s_ease-in-out_infinite]"></div>
+            {/* Scanner Overlay Box */}
+            <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
+              <div className="w-56 h-56 landscape-phone:w-44 landscape-phone:h-44 border-2 border-indigo-400/80 rounded-2xl relative shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]">
+                {/* Corner accents */}
+                <div className="absolute -top-1 -left-1 w-6 h-6 border-t-4 border-l-4 border-indigo-500 rounded-tl-lg"></div>
+                <div className="absolute -top-1 -right-1 w-6 h-6 border-t-4 border-r-4 border-indigo-500 rounded-tr-lg"></div>
+                <div className="absolute -bottom-1 -left-1 w-6 h-6 border-b-4 border-l-4 border-indigo-500 rounded-bl-lg"></div>
+                <div className="absolute -bottom-1 -right-1 w-6 h-6 border-b-4 border-r-4 border-indigo-500 rounded-br-lg"></div>
+                {/* Scanning laser beam animation */}
+                <div className="w-full h-0.5 bg-gradient-to-r from-transparent via-indigo-400 to-transparent shadow-[0_0_8px_rgba(99,102,241,0.8)] absolute top-0 animate-[scan_2s_ease-in-out_infinite]"></div>
+              </div>
             </div>
+
+            {/* Camera Error Message */}
+            {cameraError && (
+              <div className="absolute inset-0 bg-gray-900/90 flex flex-col items-center justify-center p-6 text-center text-gray-300 z-10">
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-yellow-500 mb-3"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+                <p className="text-sm leading-relaxed mb-4">{cameraError}</p>
+                <button
+                  onClick={startCamera}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors"
+                >
+                  重新啟動相機
+                </button>
+              </div>
+            )}
           </div>
 
-          {/* Camera Error Message */}
-          {cameraError && (
-            <div className="absolute inset-0 bg-gray-900/90 flex flex-col items-center justify-center p-6 text-center text-gray-300 z-10">
-              <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-yellow-500 mb-3"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
-              <p className="text-sm leading-relaxed mb-4">{cameraError}</p>
+          {/* Footer info & Actions */}
+          <div className="p-4 bg-gray-950 flex flex-col gap-3 overflow-y-auto landscape-phone:w-1/2">
+            <div className={`text-center text-sm font-medium ${hint.tone === 'warn' ? 'text-amber-300' : 'text-indigo-300'}`} role="status" aria-live="polite">
+              {hint.text}
+            </div>
+
+            <label className="flex items-center justify-center gap-2 text-sm text-gray-300 cursor-pointer select-none">
+              <input type="checkbox" checked={continuous} onChange={toggleContinuous} className="w-4 h-4 accent-indigo-500" />
+              連續掃描（掃完一張不關閉，適合一次對一疊發票）
+            </label>
+
+            {continuous && scannedList.length > 0 && (
+              <div className="bg-gray-900 rounded-xl border border-gray-800 p-3">
+                <div className="text-xs text-gray-400 mb-2">
+                  本次已掃描 {scannedList.length} 張{winCount > 0 ? `，其中 ${winCount} 張中獎／疑似中獎` : ''}
+                </div>
+                <ul className="space-y-1 max-h-32 overflow-y-auto custom-scrollbar">
+                  {scannedList.map(item => (
+                    <li key={item.data.fullNumber || item.data.invoiceNumber} className="flex justify-between text-sm">
+                      <span className="font-mono text-gray-200">{item.data.fullNumber || item.data.invoiceNumber}</span>
+                      <span className={item.result?.isMatch ? 'text-amber-300 font-bold' : 'text-gray-400'}>
+                        {item.result ? shortResultLabel(item.result) : '—'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="flex items-center gap-3 pt-1">
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                ref={fileInputRef}
+                onChange={handleFileSelect}
+              />
               <button
-                onClick={startCamera}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors"
+                type="button"
+                disabled={isProcessingFile}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex-1 py-3 px-4 bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors border border-gray-700 active:scale-95"
               >
-                重新啟動相機
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                <span>{isProcessingFile ? '讀取照片中…' : '從相簿/檔案選擇'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="py-3 px-5 bg-gray-800/80 hover:bg-gray-700 text-gray-400 text-sm font-semibold rounded-xl transition-colors"
+              >
+                {continuous && scannedList.length > 0 ? '完成' : '取消'}
               </button>
             </div>
-          )}
-        </div>
 
-        {/* Footer info & Actions */}
-        <div className="p-4 bg-gray-950 flex flex-col gap-3 overflow-y-auto">
-          <div className={`text-center text-sm font-medium ${hint.tone === 'warn' ? 'text-amber-300' : 'text-indigo-300'}`} role="status" aria-live="polite">
-            {hint.text}
-          </div>
-
-          <label className="flex items-center justify-center gap-2 text-sm text-gray-300 cursor-pointer select-none">
-            <input type="checkbox" checked={continuous} onChange={toggleContinuous} className="w-4 h-4 accent-indigo-500" />
-            連續掃描（掃完一張不關閉，適合一次對一疊發票）
-          </label>
-
-          {continuous && scannedList.length > 0 && (
-            <div className="bg-gray-900 rounded-xl border border-gray-800 p-3">
-              <div className="text-xs text-gray-400 mb-2">
-                本次已掃描 {scannedList.length} 張{winCount > 0 ? `，其中 ${winCount} 張中獎／疑似中獎` : ''}
-              </div>
-              <ul className="space-y-1 max-h-32 overflow-y-auto custom-scrollbar">
-                {scannedList.map(item => (
-                  <li key={item.data.fullNumber || item.data.invoiceNumber} className="flex justify-between text-sm">
-                    <span className="font-mono text-gray-200">{item.data.fullNumber || item.data.invoiceNumber}</span>
-                    <span className={item.result?.isMatch ? 'text-amber-300 font-bold' : 'text-gray-400'}>
-                      {item.result ? shortResultLabel(item.result) : '—'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+            <div className="text-center text-xs text-gray-400 mt-1">
+              提示：電子發票有左右兩個 QR Code，掃描「左側」那個就會自動對獎
             </div>
-          )}
-
-          <div className="flex items-center gap-3 pt-1">
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              ref={fileInputRef}
-              onChange={handleFileSelect}
-            />
-            <button
-              type="button"
-              disabled={isProcessingFile}
-              onClick={() => fileInputRef.current?.click()}
-              className="flex-1 py-3 px-4 bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors border border-gray-700 active:scale-95"
-            >
-              <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-              <span>{isProcessingFile ? '讀取照片中…' : '從相簿/檔案選擇'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="py-3 px-5 bg-gray-800/80 hover:bg-gray-700 text-gray-400 text-sm font-semibold rounded-xl transition-colors"
-            >
-              {continuous && scannedList.length > 0 ? '完成' : '取消'}
-            </button>
-          </div>
-
-          <div className="text-center text-xs text-gray-400 mt-1">
-            提示：電子發票有左右兩個 QR Code，掃描「左側」那個就會自動對獎
           </div>
         </div>
       </div>

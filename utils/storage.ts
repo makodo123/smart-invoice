@@ -1,5 +1,5 @@
 import { HistoryItem, InvoiceData } from '../types';
-import { readLocal, removeLocal, writeLocal } from './localStore';
+import { isUnsaved, readLocal, removeLocal, writeLocal } from './localStore';
 
 const KEY = 'invoice_history';
 const DATA_KEY = 'smart_invoice_data';
@@ -33,6 +33,9 @@ const writeList = (key: string, list: unknown[]) => {
 
 const isHistoryItem = (item: HistoryItem): boolean =>
   typeof item.number === 'string' && Boolean(item.result) && typeof item.result.prizeType === 'string';
+
+/** 瀏覽器無法儲存（空間不足或封鎖網站資料），歷史紀錄關閉網頁後會消失 */
+export const isHistoryUnsaved = (): boolean => isUnsaved(KEY);
 
 export const getHistory = (): HistoryItem[] => readList<HistoryItem>(KEY, isHistoryItem);
 
@@ -78,10 +81,17 @@ export const upsertTypedHistoryItem = (item: HistoryItem, editWindowMs = 10_000)
   const history = getHistory();
   const last = history[0];
   if (last && isSameCheck(last, item)) return history;
-  const isEditOfLast =
+  const isRecentTyped =
     last &&
     last.source !== 'scan' && last.source !== 'gmail' &&
-    item.timestamp - last.timestamp < editWindowMs &&
+    item.timestamp - last.timestamp < editWindowMs;
+  // 同一個號碼只是切換了期別，不是修正號碼：已經對中的紀錄不能被另一期的結果蓋掉
+  if (isRecentTyped && last.number === item.number && last.result.isMatch) {
+    if (!item.result.isMatch) return history;
+    return saveHistoryItem(item);
+  }
+  const isEditOfLast =
+    isRecentTyped &&
     (item.number.startsWith(last.number) || last.number.startsWith(item.number));
   const rest = (isEditOfLast ? history.slice(1) : history).filter(existing => !isSameCheck(existing, item));
   const newHistory = trimHistory([item, ...rest]);

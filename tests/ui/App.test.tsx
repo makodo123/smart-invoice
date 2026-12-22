@@ -12,6 +12,7 @@ vi.mock('../../services/gemini', async importOriginal => ({
 }));
 
 import App from '../../App';
+import ErrorBoundary from '../../components/ErrorBoundary';
 
 const HOUR = 60 * 60 * 1000;
 
@@ -33,7 +34,7 @@ describe('已過領獎期限的期別', () => {
 
   test('不列在期別頁籤；選取的期別過期後改選還能領的期別', async () => {
     await act(async () => { render(<App />); });
-    expect(periodTabs()).toEqual(['115年 07~08月', '115年 05~06月']); // 3–4 月期領到 9/5
+    expect(periodTabs()).toEqual(['115年 07~08月', '115年 05~06月']); // 3–4 月期領到 9/7
     fireEvent.click(screen.getAllByRole('tab')[1]);
     expect(screen.getByRole('heading', { name: '115年 05~06月' })).toBeInTheDocument();
 
@@ -50,6 +51,43 @@ describe('已過領獎期限的期別', () => {
   test('掃描到已過期的發票仍說明是哪一期', () => {
     vi.setSystemTime(new Date(2026, 10, 6));
     expect(checkAgainstPeriods('24121106', LIST, 0, '2026/06/10')[0].period).toBe('115年 05~06月');
+  });
+});
+
+describe('新一期開獎', () => {
+  const selected = () => screen.getByRole('tab', { selected: true }).textContent;
+  const seedOldCache = () => localStorage.setItem('invoice_winning_numbers_cache_v6', JSON.stringify({ timestamp: 1, data: LIST.slice(1) }));
+
+  test('手機裡存著上一期的獎號：更新後自動顯示並比對最新一期', async () => {
+    seedOldCache();
+    await act(async () => { render(<App />); });
+    expect(selected()).toBe('115年 07~08月');
+    expect(screen.getByText(/同時比對 115年 07~08月/)).toBeInTheDocument();
+  });
+
+  test('使用者自己選了較舊的期別：更新後保留選擇；選回最新一期後又會跟著換', async () => {
+    fetchLatest.mockResolvedValueOnce({ data: LIST.slice(1), source: 'live', fetchedAt: 1 });
+    vi.setSystemTime(new Date(2026, 8, 5));
+    await act(async () => { render(<App />); });
+    fireEvent.click(screen.getAllByRole('tab')[1]);
+    fetchLatest.mockResolvedValue({ data: LIST.slice(1), source: 'live', fetchedAt: 1 });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /更新號碼/ })); });
+    expect(selected()).toBe('115年 03~04月');
+    fireEvent.click(screen.getAllByRole('tab')[0]);
+    fetchLatest.mockResolvedValue({ data: LIST, source: 'live', fetchedAt: 1 });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /更新號碼/ })); });
+    expect(selected()).toBe('115年 07~08月');
+  });
+});
+
+describe('畫面發生未預期的錯誤', () => {
+  test('顯示說明與重新整理按鈕，不是整頁空白', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Broken = () => { throw new Error('boom'); };
+    render(<ErrorBoundary><Broken /></ErrorBoundary>);
+    expect(screen.getByRole('alert')).toHaveTextContent('網站發生錯誤');
+    expect(screen.getByRole('button', { name: '重新整理' })).toBeInTheDocument();
+    vi.restoreAllMocks();
   });
 });
 

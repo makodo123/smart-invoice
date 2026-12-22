@@ -7,7 +7,7 @@ import { toInvoiceDigits } from '../utils/invoiceInput';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { exportToCSV } from '../utils/export';
 import {
-  getHistory, saveHistoryItem, upsertTypedHistoryItem, clearHistory, saveInvoiceData, getInvoiceData,
+  getHistory, saveHistoryItem, upsertTypedHistoryItem, clearHistory, saveInvoiceData, getInvoiceData, isHistoryUnsaved,
   clearInvoiceData, saveHistoryList, updateInvoiceResults, removeHistoryItem, STORAGE_CHANGE_EVENT,
 } from '../utils/storage';
 import { estimateNetPrize, OFFICIAL_CLAIM_INFO_URL } from '../utils/prize';
@@ -40,7 +40,7 @@ const QUICK_MODE_KEY = 'continuous_check_mode';
 const readQuickMode = () => readLocal(QUICK_MODE_KEY) !== 'false';
 
 /** 末 3 碼對中、要輸入完整號碼才知道獎項：至少六獎（可能更高）或與特別獎／特獎末碼相同 */
-export const needsFullNumber = (result: CheckResult | null): boolean =>
+const needsFullNumber = (result: CheckResult | null): boolean =>
   Boolean(result?.isMatch && (result.mayBeHigher || result.isPartial) && !(result.period && isClaimExpired(result.period)));
 
 /** 只和已過領獎期限的期別相同：不能領獎，不必再核對完整號碼 */
@@ -56,7 +56,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
   const [checkedNumber, setCheckedNumber] = useState('');
   const [quickMode, setQuickMode] = useState(readQuickMode);
   // 連續對獎：末 3 碼對中，等使用者輸入這張發票的完整 8 碼
-  const [pendingWin, setPendingWin] = useState<{ number: string; historyId: string } | null>(null);
+  const [pendingWin, setPendingWin] = useState<{ number: string; historyId: string; periods: string[] } | null>(null);
   const [results, setResults] = useState<CheckResult[]>([]);
   const [scannedData, setScannedData] = useState<InvoiceData | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -126,7 +126,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
   // 獎號更新或切換期別時重新對獎
   useEffect(() => {
     if (checkedNumber.length >= 3 && isReady) {
-      setResults(checkAgainstPeriods(checkedNumber, winningNumbersList, selectedIndex, scannedData?.date));
+      // 等待輸入完整號碼時切換期別，仍要保留對中的那一期
+      setResults(checkAgainstPeriods(checkedNumber, winningNumbersList, selectedIndex, scannedData?.date, pendingWin?.periods));
     }
   }, [winningNumbersList, selectedIndex]);
 
@@ -134,7 +135,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
     const best = pickBestResult(checks);
     if (!best) return;
     setHistory(upsertTypedHistoryItem({
-      id: `${Date.now()}`, number: num, timestamp: Date.now(), result: best,
+      id: `${Date.now()}`, number: num, timestamp: Date.now(), result: best, latestPeriod: winningNumbersList[0].period,
       source: 'manual', checkedPeriods: checks.flatMap(item => (item.period ? [item.period] : [])),
     }));
   };
@@ -145,7 +146,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
     if (!best) return null;
     const id = `${Date.now()}-${num}`;
     setHistory(saveHistoryItem({
-      id, number: num, timestamp: Date.now(), result: best,
+      id, number: num, timestamp: Date.now(), result: best, latestPeriod: winningNumbersList[0].period,
       source: 'manual', checkedPeriods: checks.flatMap(item => (item.period ? [item.period] : [])),
     }));
     return id;
@@ -190,7 +191,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
       return;
     }
 
-    const checks = checkAgainstPeriods(num, winningNumbersList, selectedIndex);
+    const checks = checkAgainstPeriods(num, winningNumbersList, selectedIndex, undefined, pendingWin?.periods);
     setResults(checks);
     setCheckedNumber(num);
     setInputNum('');
@@ -208,7 +209,10 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
 
     const historyId = recordQuickNumber(num, checks);
     if (num.length === 3 && historyId && needsFullNumber(pickBestResult(checks))) {
-      setPendingWin({ number: num, historyId });
+      setPendingWin({
+        number: num, historyId,
+        periods: checks.filter(needsFullNumber).flatMap(item => (item.period ? [item.period] : [])),
+      });
     }
   };
 
@@ -272,7 +276,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
     if (!best) return null;
 
     setHistory(saveHistoryItem({
-      id: `${Date.now()}-${data.invoiceNumber}`, number: data.invoiceNumber, timestamp: Date.now(), result: best,
+      id: `${Date.now()}-${data.invoiceNumber}`, number: data.invoiceNumber, timestamp: Date.now(), result: best, latestPeriod: winningNumbersList[0]?.period,
       source: 'scan', invoiceDate: data.date || undefined,
       checkedPeriods: checks.flatMap(item => (item.period ? [item.period] : [])),
     }));
@@ -359,6 +363,14 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
       setIsScanning(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  /** 刪除後把焦點移到下一筆（沒有就上一筆、輸入框），用鍵盤可以連續刪除 */
+  const deleteHistoryItem = (id: string, button: HTMLElement) => {
+    const buttons = [...document.querySelectorAll<HTMLElement>('[data-delete-history]')];
+    const index = buttons.indexOf(button);
+    (buttons[index + 1] ?? buttons[index - 1] ?? inputRef.current)?.focus({ preventScroll: true });
+    setHistory(removeHistoryItem(id));
   };
 
   const handleClearAll = () => {
@@ -548,6 +560,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
                   autoComplete="off"
                   value={aiKeyInput}
                   onChange={(e) => setAiKeyInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') saveAiKey(); }}
                   placeholder="AIza..."
                   className="flex-grow p-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-indigo-400"
                 />
@@ -691,6 +704,11 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
               </button>
             </div>
           </div>
+          {isHistoryUnsaved() && (
+            <p className="mb-3 text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2" role="status">
+              瀏覽器無法儲存紀錄（空間不足，或網站資料被封鎖），關閉網頁後新的紀錄就會消失。中獎號碼請先抄下來。
+            </p>
+          )}
           <div className="space-y-2 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
             {winsOnly && visibleHistory.length === 0 && (
               <p className="text-center text-sm text-gray-500 py-4">目前沒有中獎紀錄</p>
@@ -703,7 +721,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
                     <span className="whitespace-nowrap">{formatHistoryTime(item.timestamp)}</span>
                     {item.result.period && <span className="whitespace-nowrap">· {item.result.period}</span>}
                     {!item.result.period && item.result.awaitingDraw && (
-                      <span className="whitespace-nowrap">· {item.result.awaitingDraw.period}（尚未開獎）</span>
+                      <span className="whitespace-nowrap">· {item.result.awaitingDraw.period}（尚無獎號）</span>
                     )}
                   </div>
                   {item.recheckedAt && (
@@ -724,7 +742,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
                   )}
                   <button
                     type="button"
-                    onClick={() => setHistory(removeHistoryItem(item.id))}
+                    onClick={(e) => deleteHistoryItem(item.id, e.currentTarget)}
+                    data-delete-history
                     className="w-9 h-9 -mr-2 flex items-center justify-center rounded-full text-gray-500 hover:text-red-700 hover:bg-gray-100"
                     aria-label={`刪除 ${item.number} 這筆紀錄`}
                     title="刪除這筆紀錄"

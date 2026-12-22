@@ -82,7 +82,7 @@ export interface ClaimWindow {
   drawDate: Date;
   /** 領獎期間：開獎次月 6 日起 */
   claimStart: Date;
-  /** 領獎期間：至領獎起始日 3 個月後的 5 日 */
+  /** 領獎期間：至領獎起始日 3 個月後的 5 日；遇週六、週日順延到週一 */
   claimEnd: Date;
 }
 
@@ -91,10 +91,13 @@ export const getClaimWindow = (period: string): ClaimWindow | null => {
   const range = parsePeriod(period);
   if (!range) return null;
   const { year, endMonth } = range;
+  // 末日遇假日順延（例如 115年 03~04月期的 9/5 是週六，領到 9/7）
+  const lastDay = new Date(year, endMonth + 4, 5).getDay();
+  const extraDays = lastDay === 6 ? 2 : lastDay === 0 ? 1 : 0;
   return {
     drawDate: new Date(year, endMonth, 25),
     claimStart: new Date(year, endMonth + 1, 6),
-    claimEnd: new Date(year, endMonth + 4, 5, 23, 59, 59, 999),
+    claimEnd: new Date(year, endMonth + 4, 5 + extraDays, 23, 59, 59, 999),
   };
 };
 

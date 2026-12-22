@@ -7,7 +7,7 @@ import { recheckHistoryItem } from '../utils/historyRecheck';
 import { aiErrorMessage, fetchLatestWinningNumbers } from '../services/gemini';
 import { extractInvoiceDateFromText, extractInvoiceNumbersFromMessage, findInvoiceNumbers } from '../services/gmail';
 import {
-  getHistory, getInvoiceData, removeHistoryItem, saveHistoryItem, saveInvoiceData, updateInvoiceResults, upsertTypedHistoryItem,
+  clearHistory, getHistory, getInvoiceData, isHistoryUnsaved, removeHistoryItem, saveHistoryItem, saveInvoiceData, updateInvoiceResults, upsertTypedHistoryItem,
 } from '../utils/storage';
 import { JUL_AUG, LIST, MAY_JUN } from './ui/fixtures';
 
@@ -39,6 +39,19 @@ describe('輸入框內容整理', () => {
 });
 
 describe('瀏覽器儲存空間異常', () => {
+  test('寫不進去時，這次開啟期間的紀錄仍完整保留；恢復後存回', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    ['111', '222', '333'].forEach(number => saveHistoryItem(item({ id: number, number })));
+    expect(getHistory().map(h => h.number)).toEqual(['333', '222', '111']);
+    expect(isHistoryUnsaved()).toBe(true);
+    setItem.mockRestore();
+    saveHistoryItem(item({ id: '444', number: '444' }));
+    expect(isHistoryUnsaved()).toBe(false);
+    expect(JSON.parse(localStorage.getItem('invoice_history')!)).toHaveLength(4);
+    clearHistory();
+    expect(getHistory()).toEqual([]);
+  });
+
   test('損壞的紀錄略過，其他紀錄照常讀取', () => {
     localStorage.setItem('invoice_history', JSON.stringify([null, 5, { id: 'x', number: '9' }, item({ number: '456' })]));
     localStorage.setItem('smart_invoice_data', JSON.stringify([null, 3, { invoiceNumber: '12345678', date: '', amount: 0 }]));
@@ -144,4 +157,26 @@ test('AI 辨識錯誤說明原因與下一步', () => {
   expect(aiErrorMessage({ status: 429, message: 'Quota exceeded' })).toContain('用量已達上限');
   expect(aiErrorMessage(new TypeError('Failed to fetch'))).toContain('確認網路');
   expect(aiErrorMessage(new Error('boom'))).toContain('AI 辨識失敗');
+});
+
+describe('切換期別與較晚取得的獎號', () => {
+  const win: CheckResult = { isMatch: true, prizeType: PrizeType.Sixth, amount: 200, period: '115年 07~08月' };
+  const lose: CheckResult = { ...none, period: '115年 05~06月' };
+
+  test('同號碼切換期別：對中的紀錄不被另一期的未中獎蓋掉；另一期也中則兩筆都留', () => {
+    upsertTypedHistoryItem(item({ id: '1', number: '835', timestamp: 1000, result: win }));
+    upsertTypedHistoryItem(item({ id: '2', number: '835', timestamp: 3000, result: lose }));
+    expect(getHistory().map(h => h.id)).toEqual(['1']);
+    upsertTypedHistoryItem(item({ id: '3', number: '835', timestamp: 4000, result: { ...win, period: '115年 05~06月' } }));
+    expect(getHistory().map(h => h.id)).toEqual(['3', '1']);
+  });
+
+  test('開獎後、還沒拿到新獎號時輸入的號碼，拿到後補比對', () => {
+    const typed = item({ number: '54348835', timestamp: new Date(2026, 8, 28).getTime(), result: lose, latestPeriod: MAY_JUN.period });
+    expect(recheckHistoryItem(typed, LIST)).toMatchObject({ changed: true, item: { result: { period: JUL_AUG.period, isMatch: true } } });
+    // 當時已有這期獎號、使用者自己選了較舊的期別：不補比對
+    expect(recheckHistoryItem({ ...typed, latestPeriod: JUL_AUG.period }, LIST).changed).toBe(false);
+    // 期別在輸入之後才開始：不可能是那期的發票
+    expect(recheckHistoryItem({ ...typed, timestamp: new Date(2026, 5, 28).getTime() }, LIST).changed).toBe(false);
+  });
 });

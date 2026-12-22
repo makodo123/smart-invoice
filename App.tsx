@@ -29,6 +29,8 @@ const App: React.FC = () => {
   const hasFetched = useRef(false);
   const inFlight = useRef(false);
   const lastLoadedAt = useRef(0);
+  // 使用者自己切到較舊的期別時才保留選擇；否則開獎後要跟著換到最新一期
+  const pickedOlderPeriod = useRef(false);
   const selectionRef = useRef({ list: winningNumbersList, index: selectedIndex });
   selectionRef.current = { list: winningNumbersList, index: selectedIndex };
 
@@ -42,8 +44,8 @@ const App: React.FC = () => {
     try {
       const { data, source, fetchedAt } = await fetchLatestWinningNumbers(force);
       lastLoadedAt.current = Date.now();
-      // 更新後保留使用者選取的期別（若新資料仍包含該期）
-      const selectedPeriod = selectionRef.current.list[selectionRef.current.index]?.period;
+      // 更新後保留使用者自己選取的期別（若新資料仍包含該期）；沒選過就顯示最新一期
+      const selectedPeriod = pickedOlderPeriod.current && selectionRef.current.list[selectionRef.current.index]?.period;
       const keepIndex = selectedPeriod ? data.findIndex((item) => item.period === selectedPeriod) : -1;
       setWinningNumbersList(data);
       setSelectedIndex(keepIndex >= 0 ? keepIndex : 0);
@@ -91,6 +93,11 @@ const App: React.FC = () => {
     // Initial load without forcing (uses cache if available)
     loadData(false);
   }, []);
+
+  const selectPeriod = (index: number) => {
+    pickedOlderPeriod.current = index > 0;
+    setSelectedIndex(index);
+  };
 
   // 已過領獎期限的期別不列出；完整清單仍傳給對獎區塊，掃描到舊發票時才能說明已過期
   const claimableList = getClaimablePeriods(winningNumbersList);
@@ -183,7 +190,7 @@ const App: React.FC = () => {
             data={currentWinningNumbers} 
             periods={periods}
             selectedIndex={visibleIndex}
-            onSelectPeriod={setSelectedIndex}
+            onSelectPeriod={selectPeriod}
             loading={loading} 
             onRefresh={() => loadData(true)}
           />

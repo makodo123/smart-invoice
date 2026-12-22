@@ -41,6 +41,7 @@ const scan = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  gmail.details.mockReset();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(2026, 9, 29, 12, 0));
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -53,6 +54,37 @@ afterEach(() => {
 });
 
 describe('Gmail 掃描流程', () => {
+  test('後來的通知信沒寫發票日期：以寫明日期或較早的信判斷期別，不漏掉中獎', async () => {
+    const later = { ...message('m0', WINNING), invoiceDate: undefined, internalDate: String(new Date(2026, 6, 20).getTime()) };
+    const other = '28589937'; // 5–6 月期頭獎，兩封信都沒寫日期
+    const mails: Record<string, unknown> = {
+      m0: later, m1: message('m1', WINNING),
+      m2: { ...message('m2', other), invoiceDate: undefined, internalDate: String(new Date(2026, 6, 20).getTime()) },
+      m3: { ...message('m3', other), invoiceDate: undefined },
+    };
+    gmail.list.mockResolvedValue(ids(4));
+    gmail.details.mockImplementation(async (id: string) => mails[id]);
+    await scan();
+    expect(screen.getByText(/讀了 4 封信，找到 2 張發票，其中 2 張中獎/)).toBeInTheDocument();
+    expect(getHistory().map(h => [h.number, h.result.period]).sort()).toEqual([[WINNING, '115年 05~06月'], [other, '115年 05~06月']].sort());
+  });
+
+  test('請求卡住沒有回應時，仍可停止掃描，已找到的中獎發票有存檔', async () => {
+    gmail.list.mockResolvedValue(ids(8));
+    gmail.details.mockImplementation((id: string) => (Number(id.slice(1)) < 5 ? Promise.resolve(message(id, WINNING)) : new Promise(() => {})));
+    await scan();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '停止掃描' })); });
+    expect(screen.getByText(/已停止掃描（5\/8）/)).toBeInTheDocument();
+    expect(getHistory()).toHaveLength(1);
+  });
+
+  test('搜尋信件時卡住也能停止', async () => {
+    gmail.list.mockReturnValue(new Promise(() => {}));
+    await scan();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '停止掃描' })); });
+    expect(screen.getByText('已停止掃描。')).toBeInTheDocument();
+  });
+
   test('同一張發票出現在多封信：只算一張', async () => {
     gmail.list.mockResolvedValue(ids(3));
     gmail.details.mockImplementation(async (id: string) => message(id, WINNING));
@@ -71,15 +103,17 @@ describe('Gmail 掃描流程', () => {
     expect(getHistory().map(item => item.number)).toEqual([WINNING]);
   });
 
-  test('停止掃描：讀完手上這批後停止，保留已找到的中獎發票', async () => {
+  test('停止掃描：不再讀取後面的信，保留已找到的中獎發票', async () => {
     const waiting: (() => void)[] = [];
     gmail.list.mockResolvedValue(ids(20));
     gmail.details.mockImplementation((id: string) => new Promise(resolve => {
       waiting.push(() => resolve(message(id, id === 'm0' ? WINNING : String(11111100 + Number(id.slice(1))))));
     }));
     await scan();
-    fireEvent.click(screen.getByRole('button', { name: '停止掃描' }));
     await act(async () => waiting.forEach(done => done()));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '停止掃描' })); });
+    await act(async () => waiting.forEach(done => done()));
+    expect(gmail.details.mock.calls.length).toBeLessThanOrEqual(10);
     expect(screen.getByText(/已停止掃描（5\/20）/)).toBeInTheDocument();
     expect(getHistory().map(item => item.number)).toEqual([WINNING]);
   });

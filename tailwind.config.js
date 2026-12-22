@@ -1,3 +1,5 @@
+import plugin from 'tailwindcss/plugin';
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './App.tsx', './components/**/*.tsx'],
@@ -14,5 +16,8 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // 手機橫放：高度不夠，掃描視窗改成左右排列
+    plugin(({ addVariant }) => addVariant('landscape-phone', '@media (orientation: landscape) and (max-height: 560px)')),
+  ],
 };

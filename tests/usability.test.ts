@@ -81,11 +81,15 @@ describe('依期別對獎', () => {
     expect(jul[0]).toMatchObject({ period: JUL_AUG.period, prizeType: PrizeType.First });
   });
 
-  test('發票期別尚未開獎時標示所屬期別與開獎日', () => {
+  test('發票期別尚未開獎時標示所屬期別與開獎日；開獎後還沒有獎號時說明原因', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 1) });
     const r = checkAgainstPeriods('54348835', LIST, 0, '2026/09/10');
     expect(r[0]).toMatchObject({ isMatch: false, periodUnknown: true, awaitingDraw: { period: '115年 09~10月', drawDate: '11/25' } });
     expect(r[0].description).toContain('屬於 115年 09~10月，尚未開獎，將於 11/25 開獎');
     expect(resultLabel(r[0])).toBe('屬於 115年 09~10月，11/25 開獎');
+    vi.setSystemTime(new Date(2026, 10, 28));
+    expect(checkAgainstPeriods('54348835', LIST, 0, '2026/09/10')[0].description).toContain('已於 11/25 開獎，但目前還沒有這期的獎號');
+    vi.useRealTimers();
   });
 
   test('11~12 月期的發票在隔年 1/25 開獎', () => {
@@ -223,6 +227,15 @@ describe('領獎期限', () => {
     const w = getClaimWindow('114年 11~12月')!;
     expect([w.claimStart.getFullYear(), w.claimStart.getMonth(), w.claimStart.getDate()]).toEqual([2026, 1, 6]);
     expect([w.claimEnd.getMonth(), w.claimEnd.getDate()]).toEqual([4, 5]);
+  });
+
+  test('領獎末日遇週六、週日順延到週一', () => {
+    // 3–4 月期 9/5 是週六，財政部公告領到 9/7
+    const end = (period: string) => { const d = getClaimWindow(period)!.claimEnd; return [d.getMonth() + 1, d.getDate()]; };
+    expect(end(MAR_APR.period)).toEqual([9, 7]);
+    expect(end('115年 01~02月')).toEqual([7, 6]); // 7/5 是週日
+    expect(isClaimExpired(MAR_APR.period, new Date(2026, 8, 7, 12))).toBe(false);
+    expect(isClaimExpired(MAR_APR.period, new Date(2026, 8, 8))).toBe(true);
   });
 
   test('過期判斷', () => {

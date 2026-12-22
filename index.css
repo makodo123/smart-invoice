@@ -28,3 +28,12 @@ body {
   85% { opacity: 1; }
   100% { top: 95%; opacity: 0; }
 }
+
+/* 使用者在系統設定關閉動畫時，停止掃描線、閃爍等效果 */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
