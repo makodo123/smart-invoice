@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { WinningNumbers, CheckResult, PrizeType } from '../types';
 import { awaitingDrawOf, checkInvoice, pickBestResult, resultLabel } from '../utils/checkLogic';
-import { addHistoryItems } from '../utils/storage';
+import { addGmailWins } from '../utils/storage';
 import {
-  initTokenClient, requestAccessToken, revokeAccessToken, fetchInvoiceEmails, fetchMessageDetails, GmailMessage, GmailAuthError,
+  initTokenClient, requestAccessToken, revokeAccessToken, fetchInvoiceEmails, fetchMessageDetails, MAX_INVOICES_PER_MESSAGE, GmailMessage, GmailAuthError,
   GoogleLoginUnavailableError, GMAIL_SCOPE_MISSING_MESSAGE, LoginFailure,
 } from '../services/gmail';
 import { readLocal, writeLocal } from '../utils/localStore';
@@ -30,6 +30,8 @@ const LOGIN_FAILURE_MESSAGES: Record<LoginFailure, string> = {
   unknown: 'Google 登入沒有完成，請再按一次「連結 Gmail 並自動對獎」。',
 };
 const SCAN_CONCURRENCY = 5;
+/** 畫面上最多列出幾筆；一次畫太多列會讓網頁沒有回應 */
+const MAX_LISTED = 300;
 
 interface ScanEntry {
   msg: GmailMessage;
@@ -38,6 +40,20 @@ interface ScanEntry {
   /** 發票 8 碼；信中讀不到發票號碼時沒有 */
   number?: string;
 }
+
+/** 每封信輪流各取一張，存入數量有上限時，一封塞滿假號碼的信不會把其他信的中獎發票擠掉 */
+const oneFromEachMail = (entries: ScanEntry[]): ScanEntry[] => {
+  const seen = new Map<string, number>();
+  return entries
+    .filter(entry => entry.check.isMatch)
+    .map(entry => {
+      const turn = seen.get(entry.msg.id) ?? 0;
+      seen.set(entry.msg.id, turn + 1);
+      return { entry, turn };
+    })
+    .sort((a, b) => a.turn - b.turn)
+    .map(({ entry }) => entry);
+};
 
 interface Scan {
   readonly stopped: boolean;
@@ -243,6 +259,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       let validDateCount = 0;
       let attachmentErrors = 0;
       let protectedCount = 0;
+      let oversizedCount = 0;
       const invoicesFound = () => [...entries.values()].filter(entry => entry.number);
       const winningEntries = () => [...entries.values()].filter(entry => entry.check.isMatch);
 
@@ -272,6 +289,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
           validDateCount++;
           attachmentErrors += details.attachmentErrors || 0;
           protectedCount += details.protectedAttachments || 0;
+          if (details.tooManyInvoices) oversizedCount++;
           const invoices = details.invoices || [];
           if (invoices.length === 0) {
             entries.set(`message:${details.id}`, {
@@ -301,7 +319,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
 
       const wins = winningEntries();
       const expiredWins = wins.filter(item => item.check.period && isClaimExpired(item.check.period)).length;
-      setScanProgress(`${scan.stopped ? `已停止掃描（${processed}/${messages.length}）。` : '掃描完成！'}讀了 ${validDateCount} 封信，找到 ${invoicesFound().length} 張發票，其中 ${wins.length} 張中獎或疑似中獎${expiredWins ? `（${expiredWins} 張已過領獎期限）` : ''}。${attachmentErrors ? ` 有 ${attachmentErrors} 封信件或附件讀取失敗。` : ''}${protectedCount ? ` 略過 ${protectedCount} 個有密碼的 PDF（通常是帳單，不是發票）。` : ''}${messages.length === MAX_SCAN_MESSAGES ? ' 已達掃描上限，可能還有沒掃描到的信件。' : ''}`);
+      setScanProgress(`${scan.stopped ? `已停止掃描（${processed}/${messages.length}）。` : '掃描完成！'}讀了 ${validDateCount} 封信，找到 ${invoicesFound().length} 張發票，其中 ${wins.length} 張中獎或疑似中獎${expiredWins ? `（${expiredWins} 張已過領獎期限）` : ''}。${attachmentErrors ? ` 有 ${attachmentErrors} 封信件或附件讀取失敗。` : ''}${oversizedCount ? ` 有 ${oversizedCount} 封信的發票太多，每封只讀前 ${MAX_INVOICES_PER_MESSAGE} 張。` : ''}${protectedCount ? ` 略過 ${protectedCount} 個有密碼的 PDF（通常是帳單，不是發票）。` : ''}${messages.length === MAX_SCAN_MESSAGES ? ' 已達掃描上限，可能還有沒掃描到的信件。' : ''}`);
 
     } catch (e) {
       // 掃描途中按「中斷連線」會讓後續請求授權失敗，這是預期的，不顯示「授權已過期」
@@ -321,11 +339,13 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
           : `掃描時發生錯誤：${e instanceof Error ? e.message : '不明原因'}`);
       }
     } finally {
-      // 寫入前重新讀取歷史紀錄，不會覆蓋掃描期間手動對獎的紀錄
-      addHistoryItems([...entries.values()].flatMap(({ msg, check, emailTs, number }) => (number && check.isMatch ? [{
+      const unsaved = addGmailWins(oneFromEachMail([...entries.values()]).flatMap(({ msg, check, emailTs, number }) => (number && check.isMatch ? [{
         id: `${Date.now()}-${Math.random()}`, number, timestamp: emailTs, result: check,
         source: 'gmail' as const, invoiceDate: msg.invoiceDate,
       }] : [])));
+      if (unsaved > 0) {
+        setNotice(`有 ${unsaved} 張中獎發票沒有存入歷史紀錄。中獎張數多得不尋常，可能是偽造的信件，請核對下方的寄件人。`);
+      }
       currentScan.current = null;
       setIsScanning(false);
     }
@@ -542,7 +562,8 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                 中獎結果 ({results.length})
             </h3>
             <p className="text-xs text-gray-500">信件可能是偽造的，領獎前請核對寄件人，並確認這張發票真的是你的。</p>
-            {results.map((item, idx) => (
+            {results.length > MAX_LISTED && <p className="text-xs text-gray-500">只列出前 {MAX_LISTED} 張。</p>}
+            {results.slice(0, MAX_LISTED).map((item, idx) => (
                 <div key={idx} className="bg-gradient-to-r from-yellow-50 to-orange-50 border border-orange-200 p-4 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center shadow-sm gap-3">
                     <div className="overflow-hidden w-full">
                         <div className="flex items-center gap-2 mb-1">
@@ -598,6 +619,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                 <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-gray-500"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
                 本次掃描明細（收信日期：{scannedRange}，含期別結束後 {SCAN_GRACE_DAYS} 天寄到的信）
             </h3>
+            {scannedLog.length > MAX_LISTED && <p className="text-xs text-gray-500 mb-2">共 {scannedLog.length} 筆，只列出前 {MAX_LISTED} 筆。</p>}
             <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden shadow-sm">
                 <div className="max-h-64 overflow-y-auto custom-scrollbar">
                     <table className="min-w-full text-sm text-left">
@@ -610,7 +632,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-200 bg-white">
-                            {scannedLog.map((item, idx) => (
+                            {scannedLog.slice(0, MAX_LISTED).map((item, idx) => (
                                 <tr key={idx} className={`hover:bg-gray-50 transition-colors ${item.check.isMatch ? "bg-red-50 hover:bg-red-100" : ""}`}>
                                     <td className="px-4 py-3 text-gray-500 whitespace-nowrap text-xs">
                                         {formatDate(item.msg.internalDate)}

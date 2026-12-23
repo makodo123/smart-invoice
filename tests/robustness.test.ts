@@ -5,9 +5,9 @@ import { toInvoiceDigits } from '../utils/invoiceInput';
 import { buildInvoiceCSV, exportFileName } from '../utils/export';
 import { recheckHistoryItem } from '../utils/historyRecheck';
 import { aiErrorMessage, fetchLatestWinningNumbers } from '../services/gemini';
-import { extractInvoiceDateFromText, extractInvoiceNumbersFromMessage, findInvoiceNumbers, senderAddress } from '../services/gmail';
+import { extractInvoiceDateFromText, extractInvoiceNumbersFromMessage, fetchMessageDetails, findInvoiceNumbers, initTokenClient, MAX_INVOICES_PER_MESSAGE, senderAddress } from '../services/gmail';
 import {
-  clearHistory, getHistory, getInvoiceData, isHistoryUnsaved, removeHistoryItem, saveHistoryItem, saveInvoiceData, updateInvoiceResults, upsertTypedHistoryItem,
+  addGmailWins, clearHistory, getHistory, GMAIL_SAVE_LIMIT, HISTORY_LIMIT, saveHistoryList, trimHistory, getInvoiceData, isHistoryUnsaved, removeHistoryItem, saveHistoryItem, saveInvoiceData, updateInvoiceResults, upsertTypedHistoryItem,
 } from '../utils/storage';
 import { JUL_AUG, LIST, MAY_JUN } from './ui/fixtures';
 
@@ -213,5 +213,60 @@ describe('不可信任的信件內容', () => {
     for (const name of ['=1+1', '＝1+1', '＋1', '－1', '＠A1', ' =1+1']) expect(row(name)).toContain(`,'${name},`);
     expect(row('\n=1+1')).toContain(`"'\n=1+1"`);
     expect(row('全家 A=B 店')).toContain(',全家 A=B 店,');
+  });
+});
+
+describe('塞滿假發票的惡意信件', () => {
+  const win: CheckResult = { isMatch: true, prizeType: PrizeType.Sixth, amount: 200, period: '115年 07~08月' };
+  const list = (count: number, over: (i: number) => Partial<HistoryItem>) => Array.from({ length: count }, (_, i) => item({ id: `r${i}`, ...over(i) }));
+  const fakes = (count: number) => list(count, i => ({ id: `fake${i}`, number: String(20000000 + i), result: win, source: 'gmail' }));
+  const kept = () => getHistory().filter(h => h.id.startsWith('r')).length;
+
+  test('不會擠掉既有的中獎紀錄，一次最多存 50 筆', () => {
+    saveHistoryList(list(HISTORY_LIMIT, i => ({ number: String(10000000 + i), result: win })));
+    expect(addGmailWins(fakes(400))).toBe(400);
+    expect(kept()).toBe(HISTORY_LIMIT);
+
+    saveHistoryList(list(280, i => ({ number: String(10000000 + i), result: win })));
+    expect(addGmailWins(fakes(400))).toBe(380);
+    expect(kept()).toBe(280);
+
+    saveHistoryList(list(50, i => ({ number: String(10000000 + i) })));
+    expect(addGmailWins(fakes(400))).toBe(400 - GMAIL_SAVE_LIMIT);
+    expect(kept()).toBe(50);
+  });
+
+  test('已有的紀錄不被 Gmail 取代；紀錄全滿時先刪 Gmail 的', () => {
+    saveHistoryList([item({ id: 'scan', number: '20000000', result: win, source: 'scan' })]);
+    expect(addGmailWins(fakes(1))).toBe(0);
+    expect(getHistory().map(h => h.id)).toEqual(['scan']);
+    const full = [...fakes(2), item({ id: 'mine', number: '1', result: win })];
+    expect(trimHistory(full, 1).map(h => h.id)).toEqual(['mine']);
+  });
+
+  test('每封信最多採用 100 張發票、讀 10 個 PDF', async () => {
+    vi.stubGlobal('google', { accounts: { oauth2: { initTokenClient: (c: { callback: (r: unknown) => void }) => { c.callback({ access_token: 't' }); return {}; } } } });
+    initTokenClient('id', () => {});
+    const data = Buffer.from(Array.from({ length: 5000 }, (_, i) => `AB-${10000000 + i}`).join(' ')).toString('base64url');
+    const pdf = { mimeType: 'application/pdf', filename: 'x.pdf', body: { size: 16 * 1024 * 1024, attachmentId: 'a' } };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ payload: { parts: [{ mimeType: 'text/plain', body: { data } }, ...Array(3000).fill(pdf)] } })));
+    vi.stubGlobal('fetch', fetchMock);
+    const details = await fetchMessageDetails('m');
+    expect(details.invoices).toHaveLength(MAX_INVOICES_PER_MESSAGE);
+    expect(details).toMatchObject({ tooManyInvoices: true, attachmentErrors: 3000 });
+    expect(fetchMock).toHaveBeenCalledTimes(1); // 太大的 PDF 不下載
+    const small = { ...pdf, body: { attachmentId: 'a' } };
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ payload: { parts: Array(30).fill(small) } })));
+    fetchMock.mockClear();
+    expect((await fetchMessageDetails('m')).attachmentErrors).toBe(30);
+    expect(fetchMock).toHaveBeenCalledTimes(1 + 10);
+  });
+
+  test('欄位型別不對、會讓畫面打不開的紀錄略過，其他小問題保留', () => {
+    const broken = [{ period: { a: 1 } }, { description: [{}] }, { awaitingDraw: 5 }, { awaitingDraw: { period: 1 } }].map((over, i) => ({ ...item({ id: `b${i}` }), result: { ...none, ...over } }));
+    localStorage.setItem('invoice_history', JSON.stringify([...broken, { ...item({}), invoiceDate: 5 }, { ...item({}), checkedPeriods: 'x' }, { id: 'old', number: '456', result: none }]));
+    expect(getHistory().map(h => h.id)).toEqual(['old']);
+    localStorage.setItem('smart_invoice_data', JSON.stringify([{ invoiceNumber: '1', storeName: {} }, { invoiceNumber: '2', date: '' }]));
+    expect(getInvoiceData().map(i => i.invoiceNumber)).toEqual(['2']);
   });
 });

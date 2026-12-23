@@ -366,8 +366,8 @@ describe('歷史紀錄儲存', () => {
   });
 
   test('Gmail 加入的紀錄不會被之後的手動輸入覆蓋', async () => {
-    const { addHistoryItems, upsertTypedHistoryItem, getHistory } = await import('../utils/storage');
-    addHistoryItems([item('54348835', 1)]);
+    const { addGmailWins, upsertTypedHistoryItem, getHistory } = await import('../utils/storage');
+    addGmailWins([item('54348835', 1)]);
     upsertTypedHistoryItem(item('123', 100_000));
     expect(getHistory().map(h => h.number)).toEqual(['123', '54348835']);
   });
@@ -382,8 +382,8 @@ describe('歷史紀錄儲存', () => {
   });
 
   test('刪除單筆紀錄不影響其他紀錄', async () => {
-    const { addHistoryItems, removeHistoryItem, getHistory } = await import('../utils/storage');
-    addHistoryItems([item('111', 1), item('222', 2), item('333', 3)]);
+    const { addGmailWins, removeHistoryItem, getHistory } = await import('../utils/storage');
+    addGmailWins([item('111', 1), item('222', 2), item('333', 3)]);
     removeHistoryItem('222-2');
     expect(getHistory().map(h => h.number)).toEqual(['111', '333']);
   });

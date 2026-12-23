@@ -12,6 +12,8 @@ export interface GmailMessage {
   from?: string;
   invoices?: InvoiceNumber[];
   attachmentErrors?: number;
+  /** 信中的發票號碼超過上限，只採用前面的部分 */
+  tooManyInvoices?: boolean;
   /** 信件或附件中標示的發票日期（YYYY/MM/DD），用來判斷期別 */
   invoiceDate?: string;
   /** 需要密碼才能開啟的 PDF 附件數（通常是帳單，不是發票） */
@@ -45,8 +47,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const RETRY_DELAYS_MS = [1000, 3000];
 
 /** 逾時或使用者按下停止時中止請求（較舊的瀏覽器沒有 AbortSignal.any，只套用逾時） */
-const requestSignal = (signal?: AbortSignal): AbortSignal => {
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+const requestSignal = (signal?: AbortSignal, timeoutMs = REQUEST_TIMEOUT_MS): AbortSignal => {
+  const timeout = AbortSignal.timeout(timeoutMs);
   return signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : timeout;
 };
 
@@ -307,6 +309,11 @@ const getPdfParts = (payload: any): any[] => {
 
 /** PDF 附件大小上限；發票與帳單通常不到 1 MB */
 const MAX_PDF_BYTES = 15 * 1024 * 1024;
+/** 每封信最多讀幾個 PDF、總共花多久；避免一封塞滿附件的惡意信件拖住整個掃描 */
+const MAX_PDFS_PER_MESSAGE = 10;
+const MESSAGE_PDF_TIME_LIMIT_MS = 20_000;
+/** 每封信最多採用幾張發票；避免大量假號碼讓畫面當掉 */
+export const MAX_INVOICES_PER_MESSAGE = 100;
 
 const extractPdfInvoices = async (messageId: string, payload: any, signal?: AbortSignal): Promise<{ invoices: InvoiceNumber[]; errors: number; protectedCount: number; invoiceDate?: string }> => {
   const pdfParts = getPdfParts(payload);
@@ -314,9 +321,11 @@ const extractPdfInvoices = async (messageId: string, payload: any, signal?: Abor
   const { extractInvoicesFromPdf } = await import('./pdfInvoices.ts');
   const invoices: InvoiceNumber[] = [];
   let invoiceDate: string | undefined;
-  let errors = 0;
+  // 超過數量的附件沒有讀，算成讀取失敗讓使用者知道
+  let errors = Math.max(0, pdfParts.length - MAX_PDFS_PER_MESSAGE);
   let protectedCount = 0;
-  for (const part of pdfParts) {
+  const pdfSignal = requestSignal(signal, MESSAGE_PDF_TIME_LIMIT_MS);
+  for (const part of pdfParts.slice(0, MAX_PDFS_PER_MESSAGE)) {
     signal?.throwIfAborted();
     try {
       if (part.body?.size > MAX_PDF_BYTES) throw new Error('PDF attachment is too large');
@@ -324,12 +333,12 @@ const extractPdfInvoices = async (messageId: string, payload: any, signal?: Abor
       if (!data && part.body?.attachmentId) {
         const response = await gmailFetch(
           `https://gmail.googleapis.com/gmail/v1/users/me/messages/${messageId}/attachments/${encodeURIComponent(part.body.attachmentId)}`,
-          signal,
+          pdfSignal,
         );
         data = (await response.json()).data;
       }
       if (!data) throw new Error('PDF attachment has no data');
-      const pdf = await extractInvoicesFromPdf(decodeBase64UrlBytes(data), signal);
+      const pdf = await extractInvoicesFromPdf(decodeBase64UrlBytes(data), pdfSignal);
       if (pdf.passwordProtected) {
         protectedCount++;
         continue;
@@ -477,7 +486,8 @@ export const fetchMessageDetails = async (messageId: string, signal?: AbortSigna
   const from = senderAddress(headers.find((h: any) => h.name?.toLowerCase() === 'from')?.value);
   const textInvoices = extractInvoiceNumbersFromMessage(subject, snippet, data.payload);
   const pdf = await extractPdfInvoices(messageId, data.payload, signal);
-  const invoices = [...new Map([...textInvoices, ...pdf.invoices].map(invoice => [invoice.fullNumber, invoice])).values()];
+  const allInvoices = dedupeInvoices([...textInvoices, ...pdf.invoices]);
+  const invoices = allInvoices.slice(0, MAX_INVOICES_PER_MESSAGE);
   const invoiceDate = [...getPayloadTexts(data.payload), subject, snippet]
     .map(extractInvoiceDateFromText)
     .find(Boolean) ?? pdf.invoiceDate;
@@ -490,6 +500,7 @@ export const fetchMessageDetails = async (messageId: string, signal?: AbortSigna
     from,
     invoices,
     attachmentErrors: pdf.errors,
+    tooManyInvoices: allInvoices.length > invoices.length,
     protectedAttachments: pdf.protectedCount,
     invoiceDate,
     parsedNumber: invoices[0]?.parsedNumber,

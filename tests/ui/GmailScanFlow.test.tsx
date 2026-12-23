@@ -15,6 +15,7 @@ vi.mock('../../services/gmail', () => {
     GmailAuthError: gmail.AuthError,
     GoogleLoginUnavailableError: class extends Error {},
     GMAIL_SCOPE_MISSING_MESSAGE: '',
+    MAX_INVOICES_PER_MESSAGE: 100,
     initTokenClient: (_id: string, callback: () => void) => { onToken = callback; },
     requestAccessToken: () => onToken(),
     revokeAccessToken: gmail.revoke,
@@ -86,6 +87,19 @@ describe('Gmail 掃描流程', () => {
     await scan();
     expect(screen.getByText('寄件人：someone@example.com')).toBeInTheDocument();
     expect(screen.getByText(/信件可能是偽造的/)).toBeInTheDocument();
+  });
+
+  test('一封信塞滿假中獎號碼：其他信的中獎發票仍存入，並提醒可能是偽造的；明細只列出前 300 筆', async () => {
+    const flood = { ...message('m0', '10000106'), invoices: Array.from({ length: 400 }, (_, i) => ({ parsedNumber: `${10000 + i}106`, fullNumber: `CD${10000 + i}106` })), tooManyInvoices: true };
+    gmail.list.mockResolvedValue(ids(2));
+    gmail.details.mockImplementation(async (id: string) => (id === 'm0' ? flood : message(id, WINNING)));
+    await scan();
+    expect(getHistory()).toHaveLength(50);
+    expect(getHistory().map(h => h.number)).toContain(WINNING);
+    expect(screen.getByRole('alert')).toHaveTextContent('有 351 張中獎發票沒有存入歷史紀錄');
+    expect(screen.getByText(/有 1 封信的發票太多，每封只讀前 100 張/)).toBeInTheDocument();
+    expect(screen.getByText('共 401 筆，只列出前 300 筆。')).toBeInTheDocument();
+    expect(screen.getAllByRole('row')).toHaveLength(301);
   });
 
   test('搜尋信件時卡住也能停止', async () => {

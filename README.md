@@ -128,7 +128,7 @@ Client ID 是公開資訊，可以提交進 repo；保護它的是上面的 Auth
 ### 安全性
 
 - **內容安全政策（CSP）**：正式版頁面帶有 `Content-Security-Policy`（設定在 `csp.ts`，由 `vite.config.ts` 只在 `npm run build` 時加入；開發模式需要內嵌程式所以不套用）。只允許執行自己的程式與 Google 登入元件，並載入 Google 字型；資料只能送到獎號來源、Gmail、Google 登入與 Gemini；新增外部服務時要一併更新 `csp.ts`。
-- **PDF 與信件解析**：pdf.js 6 起不使用 `eval`，PDF 內容不會觸發動態產生的程式碼；信件文字先合併連續空白再比對，避免惡意信件讓網頁卡住。信件與 PDF 都限制讀取的大小，PDF 另外限制頁數（前 50 頁）與時間。
+- **PDF 與信件解析**：pdf.js 6 起不使用 `eval`，PDF 內容不會觸發動態產生的程式碼；信件文字先合併連續空白再比對，避免惡意信件讓網頁卡住。信件與 PDF 都限制讀取的大小，PDF 另外限制頁數（前 50 頁）與時間；每封信最多採用 100 張發票、讀 10 個 PDF。Gmail 掃描的結果不會取代或擠掉既有的中獎紀錄，一次最多存入 50 筆。
 - **防止嵌入**：正式版被其他網頁用 iframe 嵌入時只顯示連結，不顯示功能（GitHub Pages 不能設定 `frame-ancestors`）。
 - **共用網域**：同一個 `github.io` 帳號下的網站共用瀏覽器儲存空間；其他網站如果有漏洞，就可能讀到這裡的歷史紀錄與 Gemini 金鑰。
 - **GitHub Actions**：外部 actions 以 commit 編號固定版本；`.github/dependabot.yml` 每月開 PR 更新 actions 與 npm 套件。

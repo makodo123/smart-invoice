@@ -31,25 +31,41 @@ const writeList = (key: string, list: unknown[]) => {
   notifyChange();
 };
 
-const isHistoryItem = (item: HistoryItem): boolean =>
-  typeof item.number === 'string' && Boolean(item.result) && typeof item.result.prizeType === 'string';
+const isOptionalText = (...values: unknown[]): boolean => values.every(value => value === undefined || value === null || typeof value === 'string');
+
+/** 只檢查型別不對會讓畫面無法顯示的欄位；其他小問題不影響使用，不因此丟掉使用者的紀錄 */
+const isHistoryItem = (item: HistoryItem): boolean => {
+  const result = item.result;
+  if (typeof item.number !== 'string' || !result || typeof result.prizeType !== 'string') return false;
+  const awaiting = result.awaitingDraw;
+  return isOptionalText(item.invoiceDate, item.latestPeriod, result.period, result.description) &&
+    (!awaiting || (typeof awaiting.period === 'string' && typeof awaiting.drawDate === 'string')) &&
+    (!item.checkedPeriods || Array.isArray(item.checkedPeriods));
+};
 
 /** 瀏覽器無法儲存（空間不足或封鎖網站資料），歷史紀錄關閉網頁後會消失 */
 export const isHistoryUnsaved = (): boolean => isUnsaved(KEY);
 
 export const getHistory = (): HistoryItem[] => readList<HistoryItem>(KEY, isHistoryItem);
 
-/** 超過上限時，從最舊的開始刪掉未中獎紀錄；中獎（含疑似）紀錄留到最後才刪 */
+/**
+ * 超過上限時，從最舊的開始刪掉未中獎紀錄；中獎（含疑似）紀錄留到最後才刪。
+ * 中獎紀錄也放不下時先刪 Gmail 的：重新掃描就能找回來，內容也可能來自偽造的信件。
+ */
 export const trimHistory = (list: HistoryItem[], limit = HISTORY_LIMIT): HistoryItem[] => {
   if (list.length <= limit) return list;
   let excess = list.length - limit;
   const kept = [...list];
-  for (let i = kept.length - 1; i >= 0 && excess > 0; i--) {
-    if (!kept[i].result.isMatch) {
-      kept.splice(i, 1);
-      excess--;
+  const dropOldest = (canDrop: (item: HistoryItem) => boolean) => {
+    for (let i = kept.length - 1; i >= 0 && excess > 0; i--) {
+      if (canDrop(kept[i])) {
+        kept.splice(i, 1);
+        excess--;
+      }
     }
-  }
+  };
+  dropOldest(item => !item.result.isMatch);
+  dropOldest(item => item.source === 'gmail');
   return kept.slice(0, limit);
 };
 
@@ -64,13 +80,21 @@ export const saveHistoryItem = (item: HistoryItem): HistoryItem[] => {
   return newHistory;
 };
 
-/** 一次新增多筆（例如 Gmail 掃描），寫入前重新讀取，避免覆蓋其他區塊剛寫入的紀錄 */
-export const addHistoryItems = (items: HistoryItem[]): HistoryItem[] => {
-  if (items.length === 0) return getHistory();
-  const history = getHistory().filter(existing => !items.some(item => isSameCheck(existing, item)));
-  const newHistory = trimHistory([...items, ...history]);
-  saveHistoryList(newHistory);
-  return newHistory;
+/** 一次 Gmail 掃描最多存入幾筆中獎紀錄；兩期發票實際上不可能中這麼多張 */
+export const GMAIL_SAVE_LIMIT = 50;
+
+/**
+ * 存入 Gmail 掃描找到的中獎發票，回傳放不下而沒有存入的筆數。
+ * 信件任何人都能寄，內容不可信任：不能取代或擠掉既有的中獎紀錄。寫入前重新讀取，避免覆蓋其他區塊剛寫入的紀錄。
+ */
+export const addGmailWins = (items: HistoryItem[]): number => {
+  const history = getHistory();
+  const added = items.filter(item => !history.some(existing => isSameCheck(existing, item)));
+  if (added.length === 0) return 0;
+  const free = HISTORY_LIMIT - history.filter(item => item.result.isMatch).length;
+  const saved = added.slice(0, Math.max(0, Math.min(free, GMAIL_SAVE_LIMIT)));
+  if (saved.length > 0) saveHistoryList(trimHistory([...saved, ...history]));
+  return added.length - saved.length;
 };
 
 /**
@@ -125,7 +149,8 @@ export const clearHistory = () => {
 // --- New Storage for Full Invoice Data ---
 
 export const getInvoiceData = (): InvoiceData[] =>
-  readList<InvoiceData>(DATA_KEY, item => typeof item.invoiceNumber === 'string');
+  readList<InvoiceData>(DATA_KEY, item =>
+    typeof item.invoiceNumber === 'string' && isOptionalText(item.fullNumber, item.date, item.sellerId, item.storeName, item.period, item.prize));
 
 const invoiceKey = (item: InvoiceData) => `${item.fullNumber || item.invoiceNumber}|${item.date || ''}`;
 
