@@ -8,13 +8,19 @@ import { readLocal, writeLocal } from '../utils/localStore';
 import { exportToCSV } from '../utils/export';
 import {
   getHistory, saveHistoryItem, upsertTypedHistoryItem, clearHistory, saveInvoiceData, getInvoiceData, isHistoryUnsaved,
-  clearInvoiceData, saveHistoryList, updateInvoiceResults, removeHistoryItem, STORAGE_CHANGE_EVENT,
+  clearInvoiceData, saveHistoryList, updateInvoiceResults, removeHistoryItem, setHistoryClaimed, STORAGE_CHANGE_EVENT,
 } from '../utils/storage';
 import { estimateNetPrize, OFFICIAL_CLAIM_INFO_URL } from '../utils/prize';
 import { recheckHistory } from '../utils/historyRecheck';
 import { decodeQRFromImage, NOT_INVOICE_QR_HINT, parseTaiwanInvoiceQR } from '../utils/qrScanner';
 import { drawStatus, formatMonthDay, formatShortDate, getClaimablePeriods, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter, parseInvoiceDate } from '../utils/period';
+import { canMarkClaimed } from '../utils/claims';
+import { drawDayEvent } from '../utils/calendar';
+import { siteUrl } from '../utils/siteUrl';
 import { QrScannerModal } from './QrScannerModal';
+import BackupSection from './BackupSection';
+import CalendarLinks from './CalendarLinks';
+import UnclaimedReminder from './UnclaimedReminder';
 
 interface Props {
   winningNumbersList: WinningNumbers[];
@@ -95,8 +101,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
     };
   }, []);
 
-  // 新一期開獎（獎號更新）後，替歷史紀錄中當時尚未開獎的發票重新對獎
-  useEffect(() => {
+  /** 替歷史紀錄中當時尚未開獎的發票，用目前的獎號重新對獎 */
+  const recheckAll = () => {
     if (!isReady) return;
     const { history: updated, changed, dirty } = recheckHistory(getHistory(), winningNumbersList);
     if (!dirty) return;
@@ -121,7 +127,10 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
             : '，皆未中獎。'),
       });
     }
-  }, [winningNumbersList]);
+  };
+
+  // 新一期開獎（獎號更新）後自動重新對獎
+  useEffect(recheckAll, [winningNumbersList]);
 
   // 獎號更新或切換期別時重新對獎
   useEffect(() => {
@@ -439,11 +448,12 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
         </p>
       )}
       {upcoming && (
-        <p className="text-xs text-indigo-700 bg-indigo-50 rounded-lg px-3 py-2 mb-4">
+        <div className="text-xs text-indigo-700 bg-indigo-50 rounded-lg px-3 py-2 mb-4">
           {upcomingStatus === 'upcoming' && `下一期 ${upcoming.period} 將於 ${formatMonthDay(upcoming.drawDate)} 開獎。`}
           {upcomingStatus === 'today' && `今天（${formatMonthDay(upcoming.drawDate)}）是 ${upcoming.period} 開獎日，號碼通常下午公布；公布後幾小時內，重新開啟網站就會看到新號碼。`}
           {upcomingStatus === 'drawn' && `${upcoming.period} 已於 ${formatMonthDay(upcoming.drawDate)} 開獎，請按下方「更新號碼」取得最新獎號。`}
-        </p>
+          {upcomingStatus === 'upcoming' && <CalendarLinks event={drawDayEvent(upcoming.drawDate, siteUrl())} label="每期開獎提醒我" />}
+        </div>
       )}
 
       {/* Input Area */}
@@ -709,6 +719,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
               瀏覽器無法儲存紀錄（空間不足，或網站資料被封鎖），關閉網頁後新的紀錄就會消失。中獎號碼請先抄下來。
             </p>
           )}
+          <UnclaimedReminder history={history} />
           <div className="space-y-2 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
             {winsOnly && visibleHistory.length === 0 && (
               <p className="text-center text-sm text-gray-500 py-4">目前沒有中獎紀錄</p>
@@ -727,9 +738,23 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
                   {item.recheckedAt && (
                     <span className="text-xs text-indigo-700 mt-0.5">新一期開獎後已重新對獎（{formatHistoryTime(item.recheckedAt)}）</span>
                   )}
+                  {canMarkClaimed(item) && (
+                    <button
+                      type="button"
+                      onClick={() => setHistory(setHistoryClaimed(item.id, !item.claimedAt))}
+                      className="self-start py-1.5 text-xs text-indigo-700 underline hover:text-indigo-900"
+                      aria-label={item.claimedAt ? `取消 ${item.number} 的已領獎標記` : `標記 ${item.number} 已領獎`}
+                    >
+                      {item.claimedAt ? '取消已領' : '標記已領'}
+                    </button>
+                  )}
                 </div>
                 <div className="shrink-0 whitespace-nowrap flex items-center gap-1">
-                  {item.result.isMatch && item.result.period && isClaimExpired(item.result.period) ? (
+                  {item.claimedAt && canMarkClaimed(item) ? (
+                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-green-100 text-green-800">
+                      {resultLabel(item.result)}・已領
+                    </span>
+                  ) : item.result.isMatch && item.result.period && isClaimExpired(item.result.period) ? (
                     <span className="px-3 py-1 rounded-full text-xs font-bold bg-gray-200 text-gray-700" title="已超過領獎期限">
                       {resultLabel(item.result)}（已過期）
                     </span>
@@ -756,6 +781,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
           </div>
         </div>
       )}
+
+      <BackupSection hasRecords={history.length > 0 || invoiceList.length > 0} onRestored={recheckAll} />
 
       {/* Live QR Scanner Modal */}
       <QrScannerModal
@@ -785,7 +812,8 @@ const ClaimInfo: React.FC<{ result: CheckResult }> = ({ result }) => {
       {taxed && (
         <p>
           預估實拿 <span className="font-bold">{prize.net.toLocaleString()}</span> 元
-          （{[prize.incomeTax && `20% 所得稅 ${prize.incomeTax.toLocaleString()} 元`, prize.stampTax && `0.4% 印花稅 ${prize.stampTax.toLocaleString()} 元`].filter(Boolean).join('、')}）
+          （{[prize.incomeTax && `20% 所得稅 ${prize.incomeTax.toLocaleString()} 元`, prize.stampTax && `0.4% 印花稅 ${prize.stampTax.toLocaleString()} 元`].filter(Boolean).join('、')}）。
+          {prize.stampTax > 0 && '設定自動匯款領獎的免印花稅。'}
         </p>
       )}
       <p>・紙本發票、電子發票證明聯：帶著中獎發票與身分證件去領獎。</p>

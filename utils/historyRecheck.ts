@@ -63,7 +63,8 @@ export const recheckHistoryItem = (item: HistoryItem, list: WinningNumbers[], no
       ...item,
       result: best,
       checkedPeriods: [...checked, ...pending.map(winning => winning.period)],
-      ...(changed ? { recheckedAt: now } : {}),
+      // 改對中另一期時，原本的領獎標記不再適用
+      ...(changed ? { recheckedAt: now, claimedAt: undefined } : {}),
     },
     changed,
   };

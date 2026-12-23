@@ -72,10 +72,16 @@ export const trimHistory = (list: HistoryItem[], limit = HISTORY_LIMIT): History
 const isSameCheck = (a: HistoryItem, b: HistoryItem) =>
   a.number === b.number && (a.result.period || '') === (b.result.period || '');
 
+/** 同一張發票重新對獎時，保留「已領獎」的標記 */
+const keepClaimed = (item: HistoryItem, history: HistoryItem[]): HistoryItem => {
+  const claimedAt = item.claimedAt ?? history.find(existing => isSameCheck(existing, item))?.claimedAt;
+  return claimedAt ? { ...item, claimedAt } : item;
+};
+
 /** 新增一筆紀錄到最前面；同號碼、同期別的舊紀錄會被取代，不重複列出 */
 export const saveHistoryItem = (item: HistoryItem): HistoryItem[] => {
-  const history = getHistory().filter(existing => !isSameCheck(existing, item));
-  const newHistory = trimHistory([item, ...history]);
+  const history = getHistory();
+  const newHistory = trimHistory([keepClaimed(item, history), ...history.filter(existing => !isSameCheck(existing, item))]);
   saveHistoryList(newHistory);
   return newHistory;
 };
@@ -118,7 +124,7 @@ export const upsertTypedHistoryItem = (item: HistoryItem, editWindowMs = 10_000)
     isRecentTyped &&
     (item.number.startsWith(last.number) || last.number.startsWith(item.number));
   const rest = (isEditOfLast ? history.slice(1) : history).filter(existing => !isSameCheck(existing, item));
-  const newHistory = trimHistory([item, ...rest]);
+  const newHistory = trimHistory([keepClaimed(item, history), ...rest]);
   saveHistoryList(newHistory);
   return newHistory;
 };
@@ -133,6 +139,13 @@ export const removeHistoryItem = (id: string): HistoryItem[] => {
     if (kept.length !== list.length) writeList(DATA_KEY, kept);
   }
   const newHistory = history.filter(item => item.id !== id);
+  saveHistoryList(newHistory);
+  return newHistory;
+};
+
+/** 標記或取消「已領獎」 */
+export const setHistoryClaimed = (id: string, claimed: boolean): HistoryItem[] => {
+  const newHistory = getHistory().map(item => (item.id === id ? { ...item, claimedAt: claimed ? Date.now() : undefined } : item));
   saveHistoryList(newHistory);
   return newHistory;
 };
@@ -161,6 +174,31 @@ export const saveInvoiceData = (item: InvoiceData): InvoiceData[] => {
   const newList = [item, ...list].slice(0, INVOICE_DATA_LIMIT);
   writeList(DATA_KEY, newList);
   return newList;
+};
+
+/**
+ * 還原備份：只加入缺少的紀錄，不取代現有的（備份中已標記領獎的會補上標記）。
+ * 回傳 added：加入的紀錄數；existing：原本就有的；dropped：超過上限放不下的。
+ */
+export const restoreRecords = (history: HistoryItem[], invoices: InvoiceData[]): { added: number; existing: number; dropped: number } => {
+  const current = getHistory();
+  const missing: HistoryItem[] = [];
+  for (const item of history) {
+    if (![...current, ...missing].some(existing => isSameCheck(existing, item))) missing.push(item);
+  }
+  // 只用剩餘的空位，不刪除現有的紀錄；放不下時優先留中獎的
+  const restored = trimHistory(missing, Math.max(0, HISTORY_LIMIT - current.length));
+  saveHistoryList([...current.map(item => keepClaimed(item, history)), ...restored]);
+
+  const list = getInvoiceData();
+  const keys = new Set(list.map(invoiceKey));
+  const missingInvoices = invoices.filter(item => {
+    const key = invoiceKey(item);
+    return !keys.has(key) && keys.add(key);
+  });
+  writeList(DATA_KEY, [...list, ...missingInvoices].slice(0, INVOICE_DATA_LIMIT));
+
+  return { added: restored.length, existing: history.length - missing.length, dropped: missing.length - restored.length };
 };
 
 /** 重新對獎後更新記帳資料中的期別與結果（以號碼＋日期對應） */

@@ -410,7 +410,7 @@ describe('已過領獎期限', () => {
 describe('獎號載入中', () => {
   test('還沒有獎號時說明正在載入，輸入框與按鈕都停用', () => {
     render(<CheckSection winningNumbersList={[]} selectedIndex={0} />);
-    expect(screen.getByRole('status')).toHaveTextContent('正在載入中獎號碼');
+    expect(screen.getByText(/正在載入中獎號碼/)).toHaveAttribute('role', 'status');
     expect(screen.getByLabelText('發票號碼')).toBeDisabled();
     expect(screen.getByRole('button', { name: /掃描 QR Code/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /上傳照片/ })).toBeDisabled();
@@ -448,5 +448,85 @@ describe('新一期開獎後的重新對獎提醒', () => {
     }]));
     renderSection();
     expect(screen.getByRole('alert')).toHaveTextContent('其中 1 張中獎或疑似中獎：835（至少六獎）。請找出這些發票，輸入完整 8 碼確認獎項。');
+  });
+});
+
+describe('標記已領獎與領獎提醒', () => {
+  const win = (over: object = {}) => ({
+    id: 'w1', number: '54348835', timestamp: 1, source: 'manual',
+    result: { isMatch: true, prizeType: '頭獎 (20萬)', amount: 200000, period: '115年 07~08月' }, ...over,
+  });
+  const seed = (...items: object[]) => localStorage.setItem('invoice_history', JSON.stringify(items));
+
+  test('顯示張數與最近的期限；標記後提醒消失、可以取消', () => {
+    seed(win(), win({ id: 'w2', number: '24121106', result: { ...win().result, period: '115年 05~06月' } }));
+    renderSection();
+    // 今天 10/29，5–6 月期領到 11/5
+    expect(screen.getByText('還有 2 張中獎發票沒領，最近的期限是 115/11/5（剩 7 天）。')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '標記 24121106 已領獎' }));
+    expect(screen.getByText('還有 1 張中獎發票沒領，最近的期限是 116/1/5（剩 68 天）。')).toBeInTheDocument();
+    expect(screen.getByText('頭獎・已領')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '標記 54348835 已領獎' }));
+    expect(screen.queryByText(/中獎發票沒領/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '取消 54348835 的已領獎標記' }));
+    expect(screen.getByText(/還有 1 張中獎發票沒領/)).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('invoice_history')!).map((h: { claimedAt?: number }) => Boolean(h.claimedAt))).toEqual([false, true]);
+  });
+
+  test('未中獎與「核對全碼」不能標記，也不列入提醒', () => {
+    renderSection();
+    ['000', '565'].forEach(typeNumber);
+    expect(screen.queryByRole('button', { name: /已領獎$/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/中獎發票沒領/)).not.toBeInTheDocument();
+  });
+
+  test('開獎後、還沒開始領獎：說明幾號起可以領', () => {
+    vi.setSystemTime(new Date(2026, 8, 30, 12, 0));
+    seed(win());
+    renderSection();
+    expect(screen.getByText('有 1 張中獎發票，115/10/6 起可以領獎，到 116/1/5 為止。')).toBeInTheDocument();
+  });
+
+  test('下一期開獎日與領獎期限都能加入 Google 日曆', () => {
+    seed(win());
+    renderSection();
+    const draw = new URL(screen.getByRole('link', { name: /每期開獎提醒我：Google 日曆/ }).getAttribute('href')!);
+    expect(draw.searchParams.get('dates')).toBe('20261125T120000Z/20261125T123000Z');
+    const claim = new URL(screen.getByRole('link', { name: /加入領獎提醒：Google 日曆/ }).getAttribute('href')!);
+    expect(claim.searchParams.get('text')).toBe('領統一發票獎金（1/5 截止）');
+  });
+
+  test('中五獎：扣 0.4% 印花稅，並說明自動匯款免繳', () => {
+    renderSection();
+    useNormalMode();
+    typeNumber('00008835'); // 與頭獎 54348835 末 4 碼相同
+    expect(screen.getByText(/預估實拿/)).toHaveTextContent(/預估實拿 996 元\s*（0\.4% 印花稅 4 元）。\s*設定自動匯款領獎的免印花稅。/);
+  });
+});
+
+describe('備份與還原', () => {
+  const pick = async (content: string, name = 'backup.json') => {
+    fireEvent.change(screen.getByLabelText('選擇備份檔'), { target: { files: [new File([content], name)] } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    await vi.waitFor(() => expect(screen.getAllByRole('status').some(node => /還原|備份檔/.test(node.textContent ?? ''))).toBe(true));
+  };
+  const status = () => screen.getAllByRole('status').map(node => node.textContent).join('｜');
+
+  test('沒有紀錄時（新手機）只能還原；還原後用目前的獎號重新對獎', async () => {
+    renderSection();
+    expect(screen.getByRole('button', { name: '下載備份檔' })).toBeDisabled();
+    const beforeDraw = { id: 'a', number: '54348835', timestamp: new Date(2026, 8, 10).getTime(), source: 'manual', result: { isMatch: false, prizeType: '未中獎', period: '115年 05~06月' }, checkedPeriods: ['115年 05~06月'] };
+    await pick(JSON.stringify({ app: 'smart-invoice', version: 1, history: [beforeDraw, { number: 'x' }], invoices: [] }));
+    expect(status()).toContain('已還原 1 筆紀錄。1 筆格式不對，已略過。');
+    expect(screen.getByRole('alert')).toHaveTextContent('其中 1 張中獎或疑似中獎：54348835（頭獎）');
+    expect(screen.getByRole('button', { name: '下載備份檔' })).toBeEnabled();
+  });
+
+  test('選錯檔案：說明不是備份檔，現有紀錄不變', async () => {
+    renderSection();
+    typeNumber('000');
+    await pick('{"hello":1}');
+    expect(status()).toContain('這不是這個網站的備份檔，或檔案已損壞。');
+    expect(JSON.parse(localStorage.getItem('invoice_history')!)).toHaveLength(1);
   });
 });

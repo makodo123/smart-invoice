@@ -1,4 +1,5 @@
 import { InvoiceData } from '../types';
+import { fileDate, saveFile } from './saveFile';
 
 const csvCell = (value: string | number | undefined | null) => {
   let text = value === undefined || value === null ? '' : String(value);
@@ -10,9 +11,7 @@ const csvCell = (value: string | number | undefined | null) => {
 // 以 ="..." 包住數字字串，避免 Excel 把開頭的 0 去掉
 const textCell = (value: string) => `="${value.replace(/"/g, '')}"`;
 
-/** 檔名用使用者當地的日期（toISOString 是 UTC，台灣早上 8 點前會變成前一天） */
-export const exportFileName = (now: Date = new Date()): string =>
-  `invoices_${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}.csv`;
+export const exportFileName = (now: Date = new Date()): string => `invoices_${fileDate(now)}.csv`;
 
 /** 產生 CSV 內容（不含 BOM） */
 export const buildInvoiceCSV = (data: InvoiceData[]): string => {
@@ -40,14 +39,5 @@ export const exportToCSV = (data: InvoiceData[]) => {
 
   // BOM for Excel to read UTF-8 correctly
   const BOM = "﻿";
-  const blob = new Blob([BOM + buildInvoiceCSV(data)], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.setAttribute("href", url);
-  link.setAttribute("download", exportFileName());
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  // 部分瀏覽器在 click 之後才開始下載，稍後再釋放
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  void saveFile(exportFileName(), BOM + buildInvoiceCSV(data), 'text/csv;charset=utf-8');
 };

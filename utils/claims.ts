@@ -1,0 +1,39 @@
+import { HistoryItem } from '../types';
+import { getClaimWindow, isClaimExpired } from './period';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** 剩下幾天以內用醒目的顏色提醒 */
+export const URGENT_DAYS = 14;
+
+/** 確定中獎的紀錄才能標記已領（「核對全碼」還不確定有沒有中） */
+export const canMarkClaimed = (item: HistoryItem): boolean => item.result.isMatch && !item.result.isPartial;
+
+export interface UnclaimedSummary {
+  /** 還沒領、也還沒過期的中獎發票張數 */
+  count: number;
+  claimStart: Date;
+  /** 最近的領獎期限 */
+  claimEnd: Date;
+  /** 距離最近的期限還有幾天；0 代表今天截止 */
+  daysLeft: number;
+  /** 還沒到開始領獎的日期 */
+  notStarted: boolean;
+}
+
+const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+/** 整理還沒領的中獎發票；沒有時回傳 null */
+export const summarizeUnclaimed = (history: HistoryItem[], now: Date = new Date()): UnclaimedSummary | null => {
+  const windows = history
+    .filter(item => canMarkClaimed(item) && !item.claimedAt && item.result.period && !isClaimExpired(item.result.period, now))
+    .flatMap(item => getClaimWindow(item.result.period!) ?? []);
+  if (windows.length === 0) return null;
+  const nearest = windows.reduce((a, b) => (b.claimEnd < a.claimEnd ? b : a));
+  return {
+    count: windows.length,
+    claimStart: nearest.claimStart,
+    claimEnd: nearest.claimEnd,
+    daysLeft: Math.round((startOfDay(nearest.claimEnd) - startOfDay(now)) / DAY_MS),
+    notStarted: now < nearest.claimStart,
+  };
+};

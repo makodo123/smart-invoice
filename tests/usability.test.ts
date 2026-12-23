@@ -314,14 +314,14 @@ describe('Google Payments 發票信', () => {
 });
 
 describe('預估實拿獎金', () => {
-  test('與常見公告金額一致（超過 5,000 元扣 20% 所得稅，4,000 元以上扣 0.4% 印花稅）', () => {
+  test('與常見公告金額一致（三獎以上扣 20% 所得稅，五獎以上扣 0.4% 印花稅）', () => {
     expect(estimateNetPrize(10_000_000).net).toBe(7_960_000);
     expect(estimateNetPrize(2_000_000).net).toBe(1_592_000);
     expect(estimateNetPrize(200_000)).toEqual({ gross: 200_000, incomeTax: 40_000, stampTax: 800, net: 159_200 });
     expect(estimateNetPrize(40_000).net).toBe(31_840);
     expect(estimateNetPrize(10_000).net).toBe(7_960);
     expect(estimateNetPrize(4_000)).toEqual({ gross: 4_000, incomeTax: 0, stampTax: 16, net: 3_984 });
-    expect(estimateNetPrize(1_000).net).toBe(1_000);
+    expect(estimateNetPrize(1_000)).toEqual({ gross: 1_000, incomeTax: 0, stampTax: 4, net: 996 });
     expect(estimateNetPrize(200).net).toBe(200);
   });
 });
