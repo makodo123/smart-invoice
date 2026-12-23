@@ -9,7 +9,8 @@ const gmail = vi.hoisted(() => ({
   list: vi.fn(), details: vi.fn(), revoke: vi.fn(async () => {}),
   AuthError: class extends Error { kind = 'expired'; },
 }));
-const cloud = vi.hoisted(() => ({ load: vi.fn() }));
+const cloud = vi.hoisted(() => ({ load: vi.fn(), five: vi.fn() }));
+vi.mock('../../services/cloudFiveHundred', () => ({ checkFiveHundred: cloud.five }));
 vi.mock('../../services/cloudPrizes', () => ({ loadCloudPrizeLists: cloud.load }));
 vi.mock('../../services/gmail', () => {
   let onToken: () => void = () => {};
@@ -43,6 +44,7 @@ const scan = async () => {
 };
 
 beforeEach(() => {
+  cloud.five.mockReset().mockResolvedValue(new Map());
   cloud.load.mockReset().mockResolvedValue({ lists: [], unpublished: [], failed: [] });
   localStorage.clear();
   gmail.details.mockReset();
@@ -121,6 +123,23 @@ describe('Gmail 掃描流程', () => {
     expect(screen.getByText(/找到 4 張發票，其中 3 張中獎/)).toBeInTheDocument();
     expect(getHistory().map(h => h.result.prizeType).sort()).toEqual(['五獎 (1000)', '頭獎 (20萬)', '雲端兩千元獎 (2000)'].sort());
     expect(screen.getByText(/開獎前已印出紙本的不能領/)).toBeInTheDocument();
+  });
+
+  test('五百元獎：信件讀完後依字軌一次比對；已中更高獎項的不比；失敗與未公布分開說明', async () => {
+    cloud.load.mockResolvedValue({ lists: [cloudList({ AB: '00000001', EF: '00000001' })], unpublished: [], failed: [] });
+    const numbers: Record<string, string> = { m0: 'AB99999991', m1: 'AB24121106', m2: 'AB99999992', m3: 'EF99999993', m4: 'ZZ99999994', m5: 'AB99999333' };
+    gmail.list.mockResolvedValue(ids(6));
+    gmail.details.mockImplementation(async (id: string) => ({
+      ...message(id, ''), invoiceDate: id === 'm4' ? undefined : '2026/06/10', invoices: [{ parsedNumber: numbers[id].slice(2), fullNumber: numbers[id] }],
+    }));
+    cloud.five.mockResolvedValue(new Map([['AB99999991', 'win'], ['AB99999992', 'failed'], ['EF99999993', 'unpublished'], ['AB99999333', 'win']]));
+    await scan();
+    const period = '115年 05~06月';
+    // m1 是頭獎、m4 的字軌不是雲端發票；m5 中六獎 200 元，五百元獎比較高
+    expect(cloud.five.mock.calls[0][0]).toEqual(['AB99999991', 'AB99999992', 'EF99999993', 'AB99999333'].map(fullNumber => ({ fullNumber, period })));
+    expect(cloud.five).toHaveBeenCalledTimes(1);
+    expect(getHistory().map(h => [h.number, h.result.prizeType])).toEqual([['99999991', '雲端五百元獎 (500)'], ['24121106', '頭獎 (20萬)'], ['99999333', '雲端五百元獎 (500)']]);
+    expect(screen.getByText(/有 1 張的雲端發票五百元獎清單下載失敗.*有 1 張的雲端發票五百元獎清單還沒公布/)).toBeInTheDocument();
   });
 
   test('專屬獎清單較慢：先顯示一般獎項的結果，清單到了再補上；下載失敗時說明沒有比對', async () => {

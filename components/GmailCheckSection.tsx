@@ -7,7 +7,8 @@ import {
   GoogleLoginUnavailableError, GMAIL_SCOPE_MISSING_MESSAGE, LoginFailure,
 } from '../services/gmail';
 import { CloudPrizeLists, loadCloudPrizeLists } from '../services/cloudPrizes';
-import { checkCloudPrize, CloudPrizeList, isCloudPrize } from '../utils/cloudPrizes';
+import { checkFiveHundred, CloudInvoice } from '../services/cloudFiveHundred';
+import { checkCloudPrize, CloudPrizeList, cloudWin, FIVE_HUNDRED_AMOUNT, isCloudPrize, periodOfPrefix } from '../utils/cloudPrizes';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { useOnline } from '../utils/useOnline';
 import { findCandidatePeriodIndexes, findPeriodIndexForDate, getComparePeriods, getScanRange, isClaimExpired, parseInvoiceDate, SCAN_GRACE_DAYS } from '../utils/period';
@@ -209,11 +210,14 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     return best;
   };
 
+  /** 有發票日期時所屬的期別；期別不在獎號資料中時是 undefined */
+  const periodOfInvoice = (date: Date): string | undefined =>
+    winningNumbersList[findPeriodIndexForDate(date, winningNumbersList)]?.period;
+
   /** 雲端發票另外比對專屬獎，取獎金較高的（一張發票只能領一個獎）；有發票日期時只比對該期 */
   const checkWithCloudPrize = (fullNumber: string, regular: CheckResult, invoiceDate: string | undefined, lists: CloudPrizeList[]): CheckResult => {
     const date = parseInvoiceDate(invoiceDate);
-    const period = date ? winningNumbersList[findPeriodIndexForDate(date, winningNumbersList)]?.period : undefined;
-    const cloud = checkCloudPrize(fullNumber, date ? lists.filter(list => list.period === period) : lists);
+    const cloud = checkCloudPrize(fullNumber, date ? lists.filter(list => list.period === periodOfInvoice(date)) : lists);
     return cloud ? pickBestResult([regular, cloud])! : regular;
   };
 
@@ -350,6 +354,32 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         setResults(winningEntries());
         setScannedLog([...entries.values()]);
       }
+
+      // 五百元獎依字軌下載，等信件都讀完、知道有哪些字軌後才一次比對；已中更高獎項的不必再比
+      const fiveHundred: CloudInvoice[] = !cloudOutcome || scan.stopped ? [] : [...entries.values()].flatMap(({ msg, check }) => {
+        const fullNumber = msg.fullNumber ?? '';
+        const date = parseInvoiceDate(msg.invoiceDate);
+        const period = periodOfPrefix(fullNumber, cloudOutcome.lists);
+        if (!period || (date && periodOfInvoice(date) !== period)) return [];
+        return check.isMatch && (check.amount ?? 0) >= FIVE_HUNDRED_AMOUNT ? [] : [{ fullNumber, period }];
+      });
+      let fiveHundredNote = '';
+      if (fiveHundred.length > 0) {
+        setScanProgress('正在比對雲端發票五百元獎…');
+        const statuses = await Promise.race([checkFiveHundred(fiveHundred, scan.signal), scan.whenStopped]);
+        for (const { fullNumber, period } of fiveHundred) {
+          const entry = entries.get(fullNumber);
+          if (entry && statuses?.get(fullNumber) === 'win') entry.check = cloudWin(PrizeType.CloudFiveHundred, FIVE_HUNDRED_AMOUNT, period, fullNumber);
+        }
+        setResults(winningEntries());
+        setScannedLog([...entries.values()]);
+        const count = (status: string) => fiveHundred.filter(({ fullNumber }) => statuses?.get(fullNumber) === status).length;
+        if (!statuses) fiveHundredNote = ' 雲端發票五百元獎還沒比對。';
+        else {
+          if (count('failed') > 0) fiveHundredNote += ` 有 ${count('failed')} 張的雲端發票五百元獎清單下載失敗，沒有比對，請稍後再掃描一次。`;
+          if (count('unpublished') > 0) fiveHundredNote += ` 有 ${count('unpublished')} 張的雲端發票五百元獎清單還沒公布，沒有比對。`;
+        }
+      }
       const cloudNote = !cloudOutcome ? ' 雲端發票專屬獎還沒比對。' : [
         cloudOutcome.failed.length > 0 && ` ${cloudOutcome.failed.join('、')} 的雲端發票專屬獎清單下載失敗，這次沒有比對，請稍後再掃描一次。`,
         cloudOutcome.unpublished.length > 0 && ` ${cloudOutcome.unpublished.join('、')} 的雲端發票專屬獎清單還沒公布，沒有比對。`,
@@ -357,7 +387,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
 
       const wins = winningEntries();
       const expiredWins = wins.filter(item => item.check.period && isClaimExpired(item.check.period)).length;
-      setScanProgress(`${scan.stopped ? `已停止掃描（${processed}/${messages.length}）。` : '掃描完成！'}讀了 ${validDateCount} 封信，找到 ${invoicesFound().length} 張發票，其中 ${wins.length} 張中獎或疑似中獎${expiredWins ? `（${expiredWins} 張已過領獎期限）` : ''}。${cloudNote}${attachmentErrors ? ` 有 ${attachmentErrors} 封信件或附件讀取失敗。` : ''}${oversizedCount ? ` 有 ${oversizedCount} 封信的發票太多，每封只讀前 ${MAX_INVOICES_PER_MESSAGE} 張。` : ''}${protectedCount ? ` 略過 ${protectedCount} 個有密碼的 PDF（通常是帳單，不是發票）。` : ''}${messages.length === MAX_SCAN_MESSAGES ? ' 已達掃描上限，可能還有沒掃描到的信件。' : ''}`);
+      setScanProgress(`${scan.stopped ? `已停止掃描（${processed}/${messages.length}）。` : '掃描完成！'}讀了 ${validDateCount} 封信，找到 ${invoicesFound().length} 張發票，其中 ${wins.length} 張中獎或疑似中獎${expiredWins ? `（${expiredWins} 張已過領獎期限）` : ''}。${cloudNote}${fiveHundredNote}${attachmentErrors ? ` 有 ${attachmentErrors} 封信件或附件讀取失敗。` : ''}${oversizedCount ? ` 有 ${oversizedCount} 封信的發票太多，每封只讀前 ${MAX_INVOICES_PER_MESSAGE} 張。` : ''}${protectedCount ? ` 略過 ${protectedCount} 個有密碼的 PDF（通常是帳單，不是發票）。` : ''}${messages.length === MAX_SCAN_MESSAGES ? ' 已達掃描上限，可能還有沒掃描到的信件。' : ''}`);
 
     } catch (e) {
       // 掃描途中按「中斷連線」會讓後續請求授權失敗，這是預期的，不顯示「授權已過期」
@@ -533,7 +563,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         />
       </details>
       <p className="-mt-2 mb-1 text-xs text-gray-500">只在你按下掃描後讀取最多 {MAX_SCAN_MESSAGES} 封符合條件的信件；內容只在你的瀏覽器中處理，不會傳送到其他伺服器。</p>
-      <p className="mb-3 text-xs text-gray-500">會比對特別獎到六獎，以及雲端發票專屬獎的百萬元、兩千元、八百元獎；五百元獎沒有比對。存在手機條碼載具的雲端發票中獎時，財政部會主動通知，也可以設定自動匯款，不一定要自己去領。</p>
+      <p className="mb-3 text-xs text-gray-500">會比對特別獎到六獎，以及雲端發票專屬獎（會依字軌下載中獎清單，通常 1～5 MB）。存在手機條碼載具的雲端發票中獎時，財政部會主動通知，也可以設定自動匯款，不一定要自己去領。</p>
 
       {!online && (
         <p className="mb-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3" role="status">

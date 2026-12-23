@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { getHistory } from '../../utils/storage';
 import { LIST } from './fixtures';
 
-const cloud = vi.hoisted(() => ({ load: vi.fn() }));
+const cloud = vi.hoisted(() => ({ load: vi.fn(), five: vi.fn() }));
 vi.mock('../../services/cloudPrizes', () => ({ loadCloudPrizeLists: cloud.load }));
+vi.mock('../../services/cloudFiveHundred', () => ({ checkFiveHundred: cloud.five }));
 
 import CloudPrizeSection from '../../components/CloudPrizeSection';
 
@@ -19,10 +20,14 @@ const check = async (value: string) => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '對獎' })); });
 };
 
+/** 五百元獎的比對結果 */
+const answer = (status: string) => cloud.five.mockReset().mockImplementation(async (items: { fullNumber: string }[]) => new Map(items.map(item => [item.fullNumber, status])));
+
 beforeEach(() => {
   localStorage.clear();
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 29, 12) });
   cloud.load.mockReset().mockResolvedValue({ lists: [list(NEW, 'AB'), list(OLD, 'CD')], unpublished: [], failed: [] });
+  answer('lose');
   render(<CloudPrizeSection winningNumbersList={LIST} />);
 });
 afterEach(() => {
@@ -41,8 +46,29 @@ describe('雲端發票專屬獎', () => {
 
   test('沒中：說明比對的是哪一期', async () => {
     await check('CD00000000');
-    expect(screen.getByRole('status')).toHaveTextContent('CD00000000 沒有中 115年 05~06月 的百萬元、兩千元、八百元獎。');
+    expect(screen.getByRole('status')).toHaveTextContent('CD00000000 沒有中 115年 05~06月 的雲端發票專屬獎。');
+    expect(cloud.five).toHaveBeenCalledWith([{ fullNumber: 'CD00000000', period: OLD }]);
     expect(getHistory()).toEqual([]);
+  });
+
+  test('中五百元獎；已中更高獎項時不必再比對', async () => {
+    answer('win');
+    await check('CD00000000');
+    expect(screen.getByText('🎉 中雲端五百元獎！')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('獎金 500 元，預估實拿 498 元');
+    expect(getHistory()).toMatchObject([{ number: '00000000', result: { prizeType: '雲端五百元獎 (500)', amount: 500, period: OLD } }]);
+    cloud.five.mockClear();
+    await check('AB12345678');
+    expect(cloud.five).not.toHaveBeenCalled();
+  });
+
+  test('五百元獎清單失敗或還沒公布：說明還不能確定', async () => {
+    answer('failed');
+    await check('CD00000000');
+    expect(screen.getByRole('status')).toHaveTextContent('沒有中 115年 05~06月 的百萬元、兩千元、八百元獎，但五百元獎還不能確定：清單下載失敗');
+    answer('unpublished');
+    await check('CD00000000');
+    expect(screen.getByRole('status')).toHaveTextContent('五百元獎還不能確定：清單還沒公布');
   });
 
   test('格式不對時不下載清單', async () => {

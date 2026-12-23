@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
-import { CheckResult, WinningNumbers } from '../types';
+import { CheckResult, PrizeType, WinningNumbers } from '../types';
+import { checkFiveHundred } from '../services/cloudFiveHundred';
 import { loadCloudPrizeLists } from '../services/cloudPrizes';
-import { checkCloudPrize, periodOfPrefix, toFullInvoiceNumber } from '../utils/cloudPrizes';
+import { checkCloudPrize, cloudWin, FIVE_HUNDRED_AMOUNT, periodOfPrefix, toFullInvoiceNumber } from '../utils/cloudPrizes';
 import { resultLabel } from '../utils/checkLogic';
 import { formatShortDate, getClaimablePeriods, getClaimWindow } from '../utils/period';
 import { estimateNetPrize } from '../utils/prize';
 import { saveWins } from '../utils/storage';
 
-/** 官方網頁：各獎項清單，包含沒有收錄的五百元獎 */
+/** 官方網頁：各獎項清單 */
 const OFFICIAL_LIST_URL = 'https://invoice.etax.nat.gov.tw/cloudNowNumber.html';
 
 type Outcome =
@@ -21,14 +22,25 @@ const CloudPrizeSection: React.FC<{ winningNumbersList: WinningNumbers[] }> = ({
   const [outcome, setOutcome] = useState<Outcome | null>(null);
 
   const check = async (number: string): Promise<Outcome> => {
-    const { lists, unpublished, failed } = await loadCloudPrizeLists(getClaimablePeriods(winningNumbersList).map(item => item.period));
-    const result = checkCloudPrize(number, lists);
-    if (result) {
+    const win = (result: CheckResult): Outcome => {
       saveWins([{ id: `${Date.now()}-${number}`, number: number.slice(2), timestamp: Date.now(), result, source: 'manual', checkedPeriods: [result.period!] }]);
       return { kind: 'win', number, result };
-    }
+    };
+    const { lists, unpublished, failed } = await loadCloudPrizeLists(getClaimablePeriods(winningNumbersList).map(item => item.period));
+    const result = checkCloudPrize(number, lists);
+    if (result) return win(result);
+
     const period = periodOfPrefix(number, lists);
-    if (period) return { kind: 'info', text: `${number} 沒有中 ${period} 的百萬元、兩千元、八百元獎。` };
+    if (period) {
+      const status = (await checkFiveHundred([{ fullNumber: number, period }])).get(number);
+      if (status === 'win') return win(cloudWin(PrizeType.CloudFiveHundred, FIVE_HUNDRED_AMOUNT, period, number));
+      if (status === 'lose') return { kind: 'info', text: `${number} 沒有中 ${period} 的雲端發票專屬獎。` };
+      return {
+        kind: 'error',
+        text: `${number} 沒有中 ${period} 的百萬元、兩千元、八百元獎，但五百元獎還不能確定：`
+          + (status === 'unpublished' ? '清單還沒公布，請過幾天再試。' : '清單下載失敗，請確認網路後再試一次。'),
+      };
+    }
     // 沒對到可能是因為缺了某一期的清單，不能說沒中獎
     if (failed.length > 0) return { kind: 'error', text: `下載 ${failed.join('、')} 的中獎清單失敗，還不能確定有沒有中獎。請確認網路後再試一次。` };
     return {
@@ -60,7 +72,7 @@ const CloudPrizeSection: React.FC<{ winningNumbersList: WinningNumbers[] }> = ({
     <section className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100 mt-6">
       <h2 className="text-xl font-bold text-gray-800 mb-2">雲端發票專屬獎</h2>
       <p className="text-xs text-gray-500 mb-3">
-        存在手機條碼、會員等載具的雲端發票，除了一般獎項還能對專屬獎：百萬元、兩千元、八百元。英文字軌和 8 碼要完全相同。
+        存在手機條碼、會員等載具的雲端發票，除了一般獎項還能對專屬獎：百萬元、兩千元、八百元、五百元。英文字軌和 8 碼要完全相同。
       </p>
       <form onSubmit={handleSubmit} className="flex gap-2">
         <input
@@ -88,9 +100,8 @@ const CloudPrizeSection: React.FC<{ winningNumbersList: WinningNumbers[] }> = ({
         )}
       </div>
       <p className="mt-3 text-xs text-gray-500">
-        五百元獎的中獎號碼有上百萬筆，這裡沒有比對，請到
-        <a href={OFFICIAL_LIST_URL} target="_blank" rel="noreferrer" className="text-indigo-600 underline mx-0.5">財政部網站</a>
-        查詢。掃描紙本 QR Code 的發票已經印出，不能領專屬獎。
+        掃描紙本 QR Code 的發票已經印出，不能領專屬獎。中獎清單來自
+        <a href={OFFICIAL_LIST_URL} target="_blank" rel="noreferrer" className="text-indigo-600 underline mx-0.5">財政部網站</a>。
       </p>
     </section>
   );

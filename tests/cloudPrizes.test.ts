@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { CLOUD_PRIZES, parseCloudPage, parsePrizeText } from '../scripts/cloudPrizeLists.mjs';
+import { CLOUD_PRIZES, encodeByPrefix, FIVE_HUNDRED, joinByPrefix, parseCloudPage, verifyList } from '../scripts/cloudPrizeLists.mjs';
+import { readPrizePdf } from '../scripts/cloudPrizePdf.mjs';
 import { PrizeType, type HistoryItem } from '../types';
-import { checkCloudPrize, isCloudPrizeList, periodOfPrefix, toFullInvoiceNumber, type CloudPrizeList } from '../utils/cloudPrizes';
+import { checkCloudPrize, isCloudPrizeList, isFiveHundredIndex, periodOfPrefix, searchEncodedNumbers, toFullInvoiceNumber, type CloudPrizeList } from '../utils/cloudPrizes';
 import { recheckHistoryItem } from '../utils/historyRecheck';
 import { getHistory, saveHistoryItem, saveWins } from '../utils/storage';
 import { LIST } from './ui/fixtures';
@@ -108,6 +109,77 @@ describe('下載清單', () => {
   });
 });
 
+describe('五百元獎', () => {
+  const PERIOD = '115年 07~08月';
+  const encoded = encodeByPrefix(['AB00000007', 'AB12345678', 'CD00000001']);
+  const index = { period: PERIOD, source: 'x', prefixes: { AB: 2, CD: 1 } };
+  const invoice = (fullNumber: string) => ({ fullNumber, period: PERIOD });
+  const files: Record<string, () => Response> = {
+    'index.json': () => new Response(JSON.stringify(index)),
+    'AB.bin': () => new Response(encoded.AB.bytes),
+    'CD.bin': () => new Response(encoded.CD.bytes),
+  };
+  const setup = async (over: Record<string, () => Response> = {}) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchMock = vi.fn(async (url: string) => {
+      const respond = { ...files, ...over }[url.split('/').pop()!];
+      if (!respond) throw new TypeError('Failed to fetch');
+      return respond();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return { fetchMock, check: (await import('../services/cloudFiveHundred')).checkFiveHundred };
+  };
+
+  test('只下載用得到的字軌，每個檔案只下載一次', async () => {
+    const { fetchMock, check } = await setup();
+    expect([...await check(['AB12345678', 'AB00000007', 'AB12345679'].map(invoice))]).toEqual([['AB12345678', 'win'], ['AB00000007', 'win'], ['AB12345679', 'lose']]);
+    await check([invoice('AB00000001')]);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://raw.githubusercontent.com/makodo123/smart-invoice/cloud-prizes-500/11507/index.json',
+      'https://raw.githubusercontent.com/makodo123/smart-invoice/cloud-prizes-500/11507/AB.bin',
+    ]);
+  });
+
+  test('字軌沒有中獎號碼時是沒中，不必下載', async () => {
+    const { fetchMock, check } = await setup();
+    expect((await check([invoice('ZZ12345678')])).get('ZZ12345678')).toBe('lose');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('個別字軌失敗或內容不完整：只有該字軌不能確定，下次會重新下載', async () => {
+    let broken = true;
+    const { check } = await setup({ 'AB.bin': () => new Response(broken ? encoded.AB.bytes.slice(0, 1) : encoded.AB.bytes) });
+    expect(Object.fromEntries(await check([invoice('AB12345678'), invoice('CD00000001')]))).toEqual({ AB12345678: 'failed', CD00000001: 'win' });
+    broken = false;
+    expect((await check([invoice('AB12345678')])).get('AB12345678')).toBe('win');
+  });
+
+  test('還沒公布、目錄期別不符', async () => {
+    const missing = await setup({ 'index.json': () => new Response('', { status: 404 }) });
+    expect((await missing.check([invoice('AB12345678')])).get('AB12345678')).toBe('unpublished');
+    vi.resetModules();
+    const wrong = await setup({ 'index.json': () => new Response(JSON.stringify({ ...index, period: '115年 05~06月' })) });
+    expect((await wrong.check([invoice('AB12345678')])).get('AB12345678')).toBe('failed');
+    expect(isFiveHundredIndex({ period: 'x', prefixes: { AB: '2' } })).toBe(false);
+  });
+
+  test('GitHub 要求放慢（429）時等一下重試一次；停止掃描後不再下載', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      let calls = 0;
+      const { fetchMock, check } = await setup({ 'AB.bin': () => (++calls === 1 ? new Response('', { status: 429 }) : new Response(encoded.AB.bytes)) });
+      const result = check([invoice('AB12345678')]);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect((await result).get('AB12345678')).toBe('win');
+      const before = fetchMock.mock.calls.length;
+      expect((await check([invoice('CD00000001')], AbortSignal.abort())).get('CD00000001')).toBe('failed');
+      expect(fetchMock.mock.calls.length).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('從官方網頁與 PDF 文字轉換', () => {
   const page = (fileCode = '20260910') => `
     <a class="etw-on" href="cloudNowNumber.html" title="115年09-10月中獎號碼單">x</a><a href="cloudLastNumber.html" title="115年07-08月中獎號碼單">y</a>
@@ -124,19 +196,51 @@ describe('從官方網頁與 PDF 文字轉換', () => {
     expect(() => parseCloudPage('<html></html>', 'cloudNowNumber.html')).toThrow('找不到期別');
     expect(() => parseCloudPage(page('20260708'), 'cloudNowNumber.html')).toThrow('期別不符');
     expect(() => parseCloudPage(page().replace(/八百元獎/g, '九百元獎'), 'cloudNowNumber.html')).toThrow('找不到八百元獎清單');
+    expect(() => parseCloudPage(page(), 'cloudNowNumber.html', [FIVE_HUNDRED])).toThrow('找不到五百元獎清單');
   });
 
   const prize = { name: '百萬元獎', minCount: 2 };
-  const text = '20260910期雲端發票百萬元獎中獎號碼\n第1~2筆\nAB00000002   AB00000001\n第3~3筆\nCD12345678\n';
-  test('依字軌分組並排序', () => {
-    expect(parsePrizeText(text, prize, '20260910')).toEqual({ AB: '0000000100000002', CD: '12345678' });
+  const pdf = readFileSync(`${process.cwd()}/tests/fixtures/cloud-million-11509.pdf`);
+  const good = () => ({ title: '20260910期雲端發票百萬元獎中獎號碼', expected: 3, numbers: ['AB00000001', 'AB00000002', 'CD12345678'] });
+
+  test('讀取官方 PDF：標題、總筆數與所有號碼', () => {
+    const result = readPrizePdf(pdf);
+    expect(result).toMatchObject({ title: '20260910期雲端發票百萬元獎中獎號碼', expected: 30 });
+    expect(result.numbers).toHaveLength(30);
+    expect(result.numbers.slice(0, 2)).toEqual(['EL37666917', 'EM16015957']);
+    expect(verifyList(result, prize, '20260910')).toBe(result.numbers);
   });
 
-  test('期別不符、筆數不符、重複或太少時不採用', () => {
-    expect(() => parsePrizeText(text, prize, '20260708')).toThrow('期別不符');
-    expect(() => parsePrizeText(text.replace('3~3', '3~4'), prize, '20260910')).toThrow('筆數不符');
-    expect(() => parsePrizeText(text.replace('AB00000002', 'AB00000001'), prize, '20260910')).toThrow('筆數不符');
-    expect(() => parsePrizeText(text, { ...prize, minCount: 5 }, '20260910')).toThrow('筆數不符');
+  test('下載不完整或不是 PDF 時丟出錯誤', () => {
+    expect(() => readPrizePdf(pdf.subarray(0, 40_000))).toThrow('不完整');
+    expect(() => readPrizePdf(pdf.subarray(0, -40))).toThrow('不完整');
+    expect(() => readPrizePdf(Buffer.from('<html>'))).toThrow('不完整');
+  });
+
+  test('期別、獎項、筆數、排序任何一項不符都不採用', () => {
+    expect(verifyList(good(), prize, '20260910')).toHaveLength(3);
+    expect(() => verifyList(good(), prize, '20260708')).toThrow('期別不符');
+    expect(() => verifyList(good(), { ...prize, name: '兩千元獎' }, '20260910')).toThrow('期別不符');
+    expect(() => verifyList({ ...good(), expected: 4 }, prize, '20260910')).toThrow('筆數不符');
+    expect(() => verifyList(good(), { ...prize, minCount: 5 }, '20260910')).toThrow('筆數不符');
+    expect(() => verifyList({ ...good(), numbers: ['AB00000002', 'AB00000001', 'CD12345678'] }, prize, '20260910')).toThrow('重複或沒有');
+    expect(() => verifyList({ ...good(), numbers: ['AB00000001', 'AB00000001', 'CD12345678'] }, prize, '20260910')).toThrow('重複或沒有');
+  });
+
+  test('依字軌合併成網站用的格式', () => {
+    expect(joinByPrefix(good().numbers)).toEqual({ AB: '0000000100000002', CD: '12345678' });
+  });
+
+  test('五百元獎：編碼後網站端讀得回來，包含最小、最大與各種間隔', () => {
+    // 間隔包含 127、128、16383、16384 等編碼長度改變的地方
+    const digits = [0, 1, 128, 129, 257, 16_640, 33_024, 2_113_663, 50_000_000, 99_999_998, 99_999_999];
+    const numbers = digits.map(value => `AB${String(value).padStart(8, '0')}`);
+    const { AB, CD } = encodeByPrefix([...numbers, 'CD00000005']);
+    expect(AB.count).toBe(digits.length);
+    expect(searchEncodedNumbers(AB.bytes, new Set([...digits, 2, 127, 256, 16_639, 99_999_997]))).toEqual({ count: digits.length, found: new Set(digits) });
+    expect(searchEncodedNumbers(CD.bytes, new Set([5]))).toEqual({ count: 1, found: new Set([5]) });
+    // 被截斷的檔案筆數會不同，不會被採用
+    expect(searchEncodedNumbers(AB.bytes.subarray(0, -1)).count).not.toBe(digits.length);
   });
 
   test('專案裡的清單格式正確、由小到大排序', () => {

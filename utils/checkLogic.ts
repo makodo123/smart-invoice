@@ -137,6 +137,7 @@ const PRIZE_RANK: Record<PrizeType, number> = {
   [PrizeType.CloudMillion]: 1.5,
   [PrizeType.CloudTwoThousand]: 5.5,
   [PrizeType.CloudEightHundred]: 6.5,
+  [PrizeType.CloudFiveHundred]: 6.7,
   [PrizeType.None]: 99,
 };
 

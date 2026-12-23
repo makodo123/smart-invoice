@@ -127,6 +127,12 @@ const toUpcoming = (year: number, startMonth: number): UpcomingPeriod => ({
   drawDate: new Date(year, startMonth + 1, 25),
 });
 
+/** 資料檔名用的期別代號，例如「115年 09~10月」→ 11509 */
+export const periodCode = (period: string): string | null => {
+  const range = parsePeriod(period);
+  return range && `${range.year - 1911}${String(range.startMonth).padStart(2, '0')}`;
+};
+
 /** 發票日期所屬的期別（單數月開始、每兩個月一期）與開獎日 */
 export const periodOfDate = (date: Date): UpcomingPeriod => {
   const month = date.getMonth() + 1;

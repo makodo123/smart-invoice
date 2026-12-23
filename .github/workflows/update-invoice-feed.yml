@@ -45,16 +45,15 @@ jobs:
           git commit -m 'data: refresh official invoice feed'
           git push origin HEAD:main
       # 雲端發票專屬獎：官方以 PDF 公布。獎號已先提交，這裡失敗不影響一般獎項的更新
-      - name: Check for new cloud prize lists
-        id: cloud
-        run: node scripts/update-cloud-prizes.mjs --check
-      - name: Convert and commit cloud prize lists
-        if: steps.cloud.outputs.needed == 'true'
+      # 五百元獎的清單很大，由 update-cloud-500.yml 另外處理
+      - name: Convert new cloud prize lists
+        run: node scripts/update-cloud-prizes.mjs
+      - name: Commit changed cloud prize lists
         run: |
-          # pdftotext 使用 Ubuntu 官方套件；這個工作有寫入權限，所以不安裝 npm 套件
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends poppler-utils
-          node scripts/update-cloud-prizes.mjs
           git add -A public/cloud-prizes
+          if git diff --cached --quiet; then
+            echo 'Cloud prize lists unchanged'
+            exit 0
+          fi
           git commit -m 'data: refresh cloud invoice prize lists'
           git push origin HEAD:main

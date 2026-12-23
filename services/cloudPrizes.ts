@@ -1,5 +1,5 @@
 import { CloudPrizeList, isCloudPrizeList } from '../utils/cloudPrizes';
-import { parsePeriod } from '../utils/period';
+import { periodCode } from '../utils/period';
 
 /** 每期約 0.4 MB（壓縮後），手機網路較慢時需要一點時間 */
 const TIMEOUT_MS = 30_000;
@@ -18,9 +18,9 @@ const fetchList = async (url: string, period: string): Promise<CloudPrizeList> =
 const loaded = new Map<string, Promise<CloudPrizeList | null>>();
 
 const download = async (period: string): Promise<CloudPrizeList | null> => {
-  const range = parsePeriod(period);
-  if (!range) return null;
-  const file = `cloud-prizes/${range.year - 1911}${String(range.startMonth).padStart(2, '0')}.json`;
+  const code = periodCode(period);
+  if (!code) return null;
+  const file = `cloud-prizes/${code}.json`;
   try {
     // GitHub 上的清單在開獎後自動更新；網站附帶的只在重新部署時更新，當作備援
     return await fetchList(`https://raw.githubusercontent.com/makodo123/smart-invoice/main/public/${file}`, period);

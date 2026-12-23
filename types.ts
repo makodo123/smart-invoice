@@ -19,6 +19,7 @@ export enum PrizeType {
   CloudMillion = '雲端百萬元獎 (100萬)',
   CloudTwoThousand = '雲端兩千元獎 (2000)',
   CloudEightHundred = '雲端八百元獎 (800)',
+  CloudFiveHundred = '雲端五百元獎 (500)',
   None = '未中獎'
 }
 
