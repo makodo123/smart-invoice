@@ -133,6 +133,10 @@ const PRIZE_RANK: Record<PrizeType, number> = {
   [PrizeType.Fourth]: 5,
   [PrizeType.Fifth]: 6,
   [PrizeType.Sixth]: 7,
+  // 專屬獎依金額排在一般獎項之間
+  [PrizeType.CloudMillion]: 1.5,
+  [PrizeType.CloudTwoThousand]: 5.5,
+  [PrizeType.CloudEightHundred]: 6.5,
   [PrizeType.None]: 99,
 };
 

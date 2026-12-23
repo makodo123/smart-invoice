@@ -5,7 +5,7 @@ export interface NetPrize {
   gross: number;
   /** 所得稅：獎金超過 5,000 元扣 20% */
   incomeTax: number;
-  /** 印花稅：五獎（1,000 元）以上扣 0.4%；設定自動匯款領獎的免繳 */
+  /** 印花稅：五獎（1,000 元）以上與 500 元以上的雲端發票專屬獎扣 0.4%；設定自動匯款領獎的免繳 */
   stampTax: number;
   net: number;
 }
@@ -13,6 +13,6 @@ export interface NetPrize {
 /** 預估實拿金額（例如頭獎 20 萬實拿 159,200 元）；實際以領獎時為準 */
 export const estimateNetPrize = (gross: number): NetPrize => {
   const incomeTax = gross > 5000 ? Math.round(gross * 0.2) : 0;
-  const stampTax = gross >= 1000 ? Math.round(gross * 0.004) : 0;
+  const stampTax = gross >= 500 ? Math.round(gross * 0.004) : 0;
   return { gross, incomeTax, stampTax, net: gross - incomeTax - stampTax };
 };

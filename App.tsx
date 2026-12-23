@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import WinningTable from './components/WinningTable';
 import CheckSection from './components/CheckSection';
+import CloudPrizeSection from './components/CloudPrizeSection';
 import GmailCheckSection from './components/GmailCheckSection';
 import { WinningNumbers } from './types';
 import { getClaimablePeriods } from './utils/period';
@@ -195,6 +196,8 @@ const App: React.FC = () => {
             onRefresh={() => loadData(true)}
           />
         </div>
+
+        <CloudPrizeSection winningNumbersList={winningNumbersList} />
 
         {/* Gmail Check */}
         <GmailCheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} />

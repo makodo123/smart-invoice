@@ -86,20 +86,28 @@ export const saveHistoryItem = (item: HistoryItem): HistoryItem[] => {
   return newHistory;
 };
 
-/** 一次 Gmail 掃描最多存入幾筆中獎紀錄；兩期發票實際上不可能中這麼多張 */
-export const GMAIL_SAVE_LIMIT = 50;
+/** 一次最多存入幾筆中獎紀錄；兩期發票實際上不可能中這麼多張 */
+export const WIN_SAVE_LIMIT = 50;
 
 /**
- * 存入 Gmail 掃描找到的中獎發票，回傳放不下而沒有存入的筆數。
- * 信件任何人都能寄，內容不可信任：不能取代或擠掉既有的中獎紀錄。寫入前重新讀取，避免覆蓋其他區塊剛寫入的紀錄。
+ * 存入 Gmail 掃描或專屬獎查詢找到的中獎發票，回傳放不下而沒有存入的筆數。
+ * 信件任何人都能寄，內容不可信任：不能擠掉既有的中獎紀錄。寫入前重新讀取，避免覆蓋其他區塊剛寫入的紀錄。
+ * 同一張發票已有紀錄時只保留獎金較高的結果（一張發票只能領一個獎）。
  */
-export const addGmailWins = (items: HistoryItem[]): number => {
-  const history = getHistory();
-  const added = items.filter(item => !history.some(existing => isSameCheck(existing, item)));
-  if (added.length === 0) return 0;
+export const saveWins = (items: HistoryItem[]): number => {
+  const current = getHistory();
+  const amount = (item: HistoryItem) => (item.result.isMatch && !item.result.isPartial ? item.result.amount ?? 0 : 0);
+  let upgraded = false;
+  const history = current.map(existing => {
+    const better = items.find(item => isSameCheck(existing, item) && amount(item) > amount(existing));
+    if (!better) return existing;
+    upgraded = true;
+    return { ...existing, result: better.result };
+  });
+  const added = items.filter(item => !current.some(existing => isSameCheck(existing, item)));
   const free = HISTORY_LIMIT - history.filter(item => item.result.isMatch).length;
-  const saved = added.slice(0, Math.max(0, Math.min(free, GMAIL_SAVE_LIMIT)));
-  if (saved.length > 0) saveHistoryList(trimHistory([...saved, ...history]));
+  const saved = added.slice(0, Math.max(0, Math.min(free, WIN_SAVE_LIMIT)));
+  if (saved.length > 0 || upgraded) saveHistoryList(trimHistory([...saved, ...history]));
   return added.length - saved.length;
 };
 

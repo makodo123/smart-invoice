@@ -323,6 +323,10 @@ describe('預估實拿獎金', () => {
     expect(estimateNetPrize(4_000)).toEqual({ gross: 4_000, incomeTax: 0, stampTax: 16, net: 3_984 });
     expect(estimateNetPrize(1_000)).toEqual({ gross: 1_000, incomeTax: 0, stampTax: 4, net: 996 });
     expect(estimateNetPrize(200).net).toBe(200);
+    // 雲端發票專屬獎：500 元以上扣印花稅
+    expect(estimateNetPrize(1_000_000).net).toBe(796_000);
+    expect(estimateNetPrize(2_000).net).toBe(1_992);
+    expect(estimateNetPrize(800).net).toBe(797);
   });
 });
 
@@ -366,8 +370,8 @@ describe('歷史紀錄儲存', () => {
   });
 
   test('Gmail 加入的紀錄不會被之後的手動輸入覆蓋', async () => {
-    const { addGmailWins, upsertTypedHistoryItem, getHistory } = await import('../utils/storage');
-    addGmailWins([item('54348835', 1)]);
+    const { saveWins, upsertTypedHistoryItem, getHistory } = await import('../utils/storage');
+    saveWins([item('54348835', 1)]);
     upsertTypedHistoryItem(item('123', 100_000));
     expect(getHistory().map(h => h.number)).toEqual(['123', '54348835']);
   });
@@ -382,8 +386,8 @@ describe('歷史紀錄儲存', () => {
   });
 
   test('刪除單筆紀錄不影響其他紀錄', async () => {
-    const { addGmailWins, removeHistoryItem, getHistory } = await import('../utils/storage');
-    addGmailWins([item('111', 1), item('222', 2), item('333', 3)]);
+    const { saveWins, removeHistoryItem, getHistory } = await import('../utils/storage');
+    saveWins([item('111', 1), item('222', 2), item('333', 3)]);
     removeHistoryItem('222-2');
     expect(getHistory().map(h => h.number)).toEqual(['111', '333']);
   });

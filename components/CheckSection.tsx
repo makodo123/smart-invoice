@@ -15,6 +15,7 @@ import { recheckHistory } from '../utils/historyRecheck';
 import { decodeQRFromImage, NOT_INVOICE_QR_HINT, parseTaiwanInvoiceQR } from '../utils/qrScanner';
 import { drawStatus, formatMonthDay, formatShortDate, getClaimablePeriods, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter, parseInvoiceDate } from '../utils/period';
 import { canMarkClaimed } from '../utils/claims';
+import { isCloudPrize } from '../utils/cloudPrizes';
 import { drawDayEvent } from '../utils/calendar';
 import { siteUrl } from '../utils/siteUrl';
 import { QrScannerModal } from './QrScannerModal';
@@ -727,7 +728,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
             {visibleHistory.map(item => (
               <div key={item.id} className="flex justify-between items-center gap-3 bg-gray-50 p-3 rounded-lg text-sm border border-transparent hover:border-gray-200 transition-colors">
                 <div className="flex flex-col min-w-0">
-                  <span className="font-mono font-medium text-gray-800 text-lg tracking-wider">{item.number}</span>
+                  <span className="font-mono font-medium text-gray-800 text-lg tracking-wider">{(isCloudPrize(item.result.prizeType) && item.result.matchedNumber) || item.number}</span>
                   <div className="flex flex-wrap items-center gap-x-2 mt-0.5 text-xs text-gray-500">
                     <span className="whitespace-nowrap">{formatHistoryTime(item.timestamp)}</span>
                     {item.result.period && <span className="whitespace-nowrap">· {item.result.period}</span>}

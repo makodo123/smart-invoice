@@ -37,7 +37,7 @@ describe('Gmail 對獎畫面', () => {
     expect(screen.getByRole('heading', { name: 'Gmail 自動對獎' })).toBeInTheDocument();
     expect(screen.queryByText(/兌獎/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '連結 Gmail 並自動對獎' })).toBeEnabled();
-    expect(screen.getByText(/不含「雲端發票專屬獎」.*財政部會主動通知/)).toBeInTheDocument();
+    expect(screen.getByText(/雲端發票專屬獎的百萬元、兩千元、八百元獎；五百元獎沒有比對.*財政部會主動通知/)).toBeInTheDocument();
   });
 
   test('正式版已內建 Client ID：不顯示開發者設定', async () => {

@@ -31,7 +31,7 @@ const periods: WinningNumbers[] = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)]
 // --- 依官方給獎規則獨立實作的 oracle ---
 // 與頭獎末 k 碼相同：k=8 頭獎、7 二獎、6 三獎、5 四獎、4 五獎、3 六獎
 const tiers = [PrizeType.Sixth, PrizeType.Fifth, PrizeType.Fourth, PrizeType.Third, PrizeType.Second, PrizeType.First];
-const amounts: Record<PrizeType, number> = {
+const amounts: Partial<Record<PrizeType, number>> = {
   [PrizeType.Special]: 10_000_000,
   [PrizeType.Grand]: 2_000_000,
   [PrizeType.First]: 200_000,

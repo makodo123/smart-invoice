@@ -7,6 +7,8 @@ import { LIST } from './fixtures';
 const mail = vi.hoisted(() => ({ receivedAt: 0 }));
 
 // 以假的 Gmail 連線取代真的 Google 登入與 API：登入後回傳一封 5–6 月期中頭獎的發票信
+const cloud = vi.hoisted(() => ({ load: vi.fn() }));
+vi.mock('../../services/cloudPrizes', () => ({ loadCloudPrizeLists: cloud.load }));
 vi.mock('../../services/gmail', () => {
   let onToken: ((token: string) => void) | null = null;
   return {
@@ -41,6 +43,7 @@ const renderAndScan = async () => {
 };
 
 beforeEach(() => {
+  cloud.load.mockReset().mockResolvedValue({ lists: [], unpublished: [], failed: [] });
   vi.useFakeTimers({ toFake: ['Date'] });
   mail.receivedAt = new Date(2026, 5, 10, 12).getTime();
 });

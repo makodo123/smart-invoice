@@ -1,5 +1,6 @@
 import { HistoryItem, WinningNumbers } from '../types';
 import { checkAgainstPeriods, checkInvoice, pickBestResult, resultLabel } from './checkLogic';
+import { isCloudPrize } from './cloudPrizes';
 import { getClaimWindow, parsePeriod } from './period';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -22,10 +23,10 @@ const checkedPeriodsOf = (item: HistoryItem): string[] =>
  * - 掃描時有發票日期、但當時該期尚未開獎（期別不明）：開獎後改用該期獎號對獎。
  * - 沒有發票日期（手動輸入）：發票在輸入當下就已存在，所以屬於「開始日不晚於輸入時間」的期別。
  *   當時還沒開獎、或已開獎但還沒取得獎號（離線、來源較晚更新）的這些期別，補比對一次，取最好的結果。
- * - Gmail 掃描的紀錄在掃描時已依日期確定期別，不重新對獎。
+ * - Gmail 掃描的紀錄在掃描時已依日期確定期別，雲端發票專屬獎的期別由字軌確定，都不重新對獎。
  */
 export const recheckHistoryItem = (item: HistoryItem, list: WinningNumbers[], now = Date.now()): { item: HistoryItem; changed: boolean } => {
-  if (item.source === 'gmail' || list.length === 0) return { item, changed: false };
+  if (item.source === 'gmail' || isCloudPrize(item.result.prizeType) || list.length === 0) return { item, changed: false };
 
   if (item.invoiceDate) {
     if (!item.result.periodUnknown) return { item, changed: false };

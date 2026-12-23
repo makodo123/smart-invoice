@@ -7,7 +7,7 @@ import { recheckHistoryItem } from '../utils/historyRecheck';
 import { aiErrorMessage, fetchLatestWinningNumbers } from '../services/gemini';
 import { extractInvoiceDateFromText, extractInvoiceNumbersFromMessage, fetchMessageDetails, findInvoiceNumbers, initTokenClient, MAX_INVOICES_PER_MESSAGE, senderAddress } from '../services/gmail';
 import {
-  addGmailWins, clearHistory, getHistory, GMAIL_SAVE_LIMIT, HISTORY_LIMIT, saveHistoryList, trimHistory, getInvoiceData, isHistoryUnsaved, removeHistoryItem, saveHistoryItem, saveInvoiceData, updateInvoiceResults, upsertTypedHistoryItem,
+  saveWins, clearHistory, getHistory, WIN_SAVE_LIMIT, HISTORY_LIMIT, saveHistoryList, trimHistory, getInvoiceData, isHistoryUnsaved, removeHistoryItem, saveHistoryItem, saveInvoiceData, updateInvoiceResults, upsertTypedHistoryItem,
 } from '../utils/storage';
 import { JUL_AUG, LIST, MAY_JUN } from './ui/fixtures';
 
@@ -224,21 +224,21 @@ describe('塞滿假發票的惡意信件', () => {
 
   test('不會擠掉既有的中獎紀錄，一次最多存 50 筆', () => {
     saveHistoryList(list(HISTORY_LIMIT, i => ({ number: String(10000000 + i), result: win })));
-    expect(addGmailWins(fakes(400))).toBe(400);
+    expect(saveWins(fakes(400))).toBe(400);
     expect(kept()).toBe(HISTORY_LIMIT);
 
     saveHistoryList(list(280, i => ({ number: String(10000000 + i), result: win })));
-    expect(addGmailWins(fakes(400))).toBe(380);
+    expect(saveWins(fakes(400))).toBe(380);
     expect(kept()).toBe(280);
 
     saveHistoryList(list(50, i => ({ number: String(10000000 + i) })));
-    expect(addGmailWins(fakes(400))).toBe(400 - GMAIL_SAVE_LIMIT);
+    expect(saveWins(fakes(400))).toBe(400 - WIN_SAVE_LIMIT);
     expect(kept()).toBe(50);
   });
 
   test('已有的紀錄不被 Gmail 取代；紀錄全滿時先刪 Gmail 的', () => {
     saveHistoryList([item({ id: 'scan', number: '20000000', result: win, source: 'scan' })]);
-    expect(addGmailWins(fakes(1))).toBe(0);
+    expect(saveWins(fakes(1))).toBe(0);
     expect(getHistory().map(h => h.id)).toEqual(['scan']);
     const full = [...fakes(2), item({ id: 'mine', number: '1', result: win })];
     expect(trimHistory(full, 1).map(h => h.id)).toEqual(['mine']);

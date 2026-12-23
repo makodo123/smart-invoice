@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { WinningNumbers, CheckResult, PrizeType } from '../types';
 import { awaitingDrawOf, checkInvoice, pickBestResult, resultLabel } from '../utils/checkLogic';
-import { addGmailWins } from '../utils/storage';
+import { saveWins } from '../utils/storage';
 import {
   initTokenClient, requestAccessToken, revokeAccessToken, fetchInvoiceEmails, fetchMessageDetails, MAX_INVOICES_PER_MESSAGE, GmailMessage, GmailAuthError,
   GoogleLoginUnavailableError, GMAIL_SCOPE_MISSING_MESSAGE, LoginFailure,
 } from '../services/gmail';
+import { CloudPrizeLists, loadCloudPrizeLists } from '../services/cloudPrizes';
+import { checkCloudPrize, CloudPrizeList, isCloudPrize } from '../utils/cloudPrizes';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { useOnline } from '../utils/useOnline';
 import { findCandidatePeriodIndexes, findPeriodIndexForDate, getComparePeriods, getScanRange, isClaimExpired, parseInvoiceDate, SCAN_GRACE_DAYS } from '../utils/period';
@@ -39,6 +41,8 @@ interface ScanEntry {
   emailTs: number;
   /** 發票 8 碼；信中讀不到發票號碼時沒有 */
   number?: string;
+  /** 已比對過雲端發票專屬獎 */
+  cloudChecked?: boolean;
 }
 
 /** 每封信輪流各取一張，存入數量有上限時，一封塞滿假號碼的信不會把其他信的中獎發票擠掉 */
@@ -205,6 +209,14 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     return best;
   };
 
+  /** 雲端發票另外比對專屬獎，取獎金較高的（一張發票只能領一個獎）；有發票日期時只比對該期 */
+  const checkWithCloudPrize = (fullNumber: string, regular: CheckResult, invoiceDate: string | undefined, lists: CloudPrizeList[]): CheckResult => {
+    const date = parseInvoiceDate(invoiceDate);
+    const period = date ? winningNumbersList[findPeriodIndexForDate(date, winningNumbersList)]?.period : undefined;
+    const cloud = checkCloudPrize(fullNumber, date ? lists.filter(list => list.period === period) : lists);
+    return cloud ? pickBestResult([regular, cloud])! : regular;
+  };
+
   const scanPeriods = getComparePeriods(winningNumbersList, selectedIndex);
 
   const startScanning = async () => {
@@ -242,6 +254,16 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     // 掃描中斷（授權過期、按下停止）時，已找到的中獎發票仍要存進歷史紀錄
     const entries = new Map<string, ScanEntry>();
     try {
+      // 專屬獎清單和信件同時下載，不互相等待：清單下載好之後才補上專屬獎的結果
+      let cloud: CloudPrizeLists | null = null;
+      const cloudRequest = loadCloudPrizeLists(scanPeriods.map(item => item.period)).then(loaded => { cloud = loaded; return loaded; });
+      const applyCloudPrizes = (lists: CloudPrizeList[]) => {
+        for (const entry of entries.values()) {
+          if (entry.cloudChecked || !entry.msg.fullNumber) continue;
+          entry.check = checkWithCloudPrize(entry.msg.fullNumber, entry.check, entry.msg.invoiceDate, lists);
+          entry.cloudChecked = true;
+        }
+      };
       const messages = await Promise.race([fetchInvoiceEmails(query, MAX_SCAN_MESSAGES, scan.signal), scan.whenStopped]);
       if (!messages) {
         setScanProgress('已停止掃描。');
@@ -311,15 +333,31 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
           }
         }
 
+        if (cloud) applyCloudPrizes((cloud as CloudPrizeLists).lists);
         setResults(winningEntries());
         setScannedLog([...entries.values()]);
         setScannedCount(validDateCount);
         setScanProgress(`正在處理 (${processed}/${messages.length})，找到 ${invoicesFound().length} 張發票…`);
       }
 
+      if (!cloud && !scan.stopped) {
+        setScanProgress('信件讀完了，正在下載雲端發票專屬獎的清單…');
+        await Promise.race([cloudRequest, scan.whenStopped]);
+      }
+      const cloudOutcome = cloud as CloudPrizeLists | null;
+      if (cloudOutcome) {
+        applyCloudPrizes(cloudOutcome.lists);
+        setResults(winningEntries());
+        setScannedLog([...entries.values()]);
+      }
+      const cloudNote = !cloudOutcome ? ' 雲端發票專屬獎還沒比對。' : [
+        cloudOutcome.failed.length > 0 && ` ${cloudOutcome.failed.join('、')} 的雲端發票專屬獎清單下載失敗，這次沒有比對，請稍後再掃描一次。`,
+        cloudOutcome.unpublished.length > 0 && ` ${cloudOutcome.unpublished.join('、')} 的雲端發票專屬獎清單還沒公布，沒有比對。`,
+      ].filter(Boolean).join('');
+
       const wins = winningEntries();
       const expiredWins = wins.filter(item => item.check.period && isClaimExpired(item.check.period)).length;
-      setScanProgress(`${scan.stopped ? `已停止掃描（${processed}/${messages.length}）。` : '掃描完成！'}讀了 ${validDateCount} 封信，找到 ${invoicesFound().length} 張發票，其中 ${wins.length} 張中獎或疑似中獎${expiredWins ? `（${expiredWins} 張已過領獎期限）` : ''}。${attachmentErrors ? ` 有 ${attachmentErrors} 封信件或附件讀取失敗。` : ''}${oversizedCount ? ` 有 ${oversizedCount} 封信的發票太多，每封只讀前 ${MAX_INVOICES_PER_MESSAGE} 張。` : ''}${protectedCount ? ` 略過 ${protectedCount} 個有密碼的 PDF（通常是帳單，不是發票）。` : ''}${messages.length === MAX_SCAN_MESSAGES ? ' 已達掃描上限，可能還有沒掃描到的信件。' : ''}`);
+      setScanProgress(`${scan.stopped ? `已停止掃描（${processed}/${messages.length}）。` : '掃描完成！'}讀了 ${validDateCount} 封信，找到 ${invoicesFound().length} 張發票，其中 ${wins.length} 張中獎或疑似中獎${expiredWins ? `（${expiredWins} 張已過領獎期限）` : ''}。${cloudNote}${attachmentErrors ? ` 有 ${attachmentErrors} 封信件或附件讀取失敗。` : ''}${oversizedCount ? ` 有 ${oversizedCount} 封信的發票太多，每封只讀前 ${MAX_INVOICES_PER_MESSAGE} 張。` : ''}${protectedCount ? ` 略過 ${protectedCount} 個有密碼的 PDF（通常是帳單，不是發票）。` : ''}${messages.length === MAX_SCAN_MESSAGES ? ' 已達掃描上限，可能還有沒掃描到的信件。' : ''}`);
 
     } catch (e) {
       // 掃描途中按「中斷連線」會讓後續請求授權失敗，這是預期的，不顯示「授權已過期」
@@ -339,7 +377,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
           : `掃描時發生錯誤：${e instanceof Error ? e.message : '不明原因'}`);
       }
     } finally {
-      const unsaved = addGmailWins(oneFromEachMail([...entries.values()]).flatMap(({ msg, check, emailTs, number }) => (number && check.isMatch ? [{
+      const unsaved = saveWins(oneFromEachMail([...entries.values()]).flatMap(({ msg, check, emailTs, number }) => (number && check.isMatch ? [{
         id: `${Date.now()}-${Math.random()}`, number, timestamp: emailTs, result: check,
         source: 'gmail' as const, invoiceDate: msg.invoiceDate,
       }] : [])));
@@ -495,7 +533,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         />
       </details>
       <p className="-mt-2 mb-1 text-xs text-gray-500">只在你按下掃描後讀取最多 {MAX_SCAN_MESSAGES} 封符合條件的信件；內容只在你的瀏覽器中處理，不會傳送到其他伺服器。</p>
-      <p className="mb-3 text-xs text-gray-500">提醒：這裡比對的是特別獎到六獎，不含「雲端發票專屬獎」。存在手機條碼載具的雲端發票中獎時（包含專屬獎），財政部會主動通知，也可以設定自動匯款，不一定要自己去領。</p>
+      <p className="mb-3 text-xs text-gray-500">會比對特別獎到六獎，以及雲端發票專屬獎的百萬元、兩千元、八百元獎；五百元獎沒有比對。存在手機條碼載具的雲端發票中獎時，財政部會主動通知，也可以設定自動匯款，不一定要自己去領。</p>
 
       {!online && (
         <p className="mb-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3" role="status">
@@ -582,7 +620,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                         <div className="text-xs text-gray-500 truncate max-w-full sm:max-w-[250px] mt-1">{item.msg.subject}</div>
                         {item.msg.from && <div className="text-xs text-gray-500 break-all mt-1">寄件人：{item.msg.from}</div>}
                         {item.check.period && <div className="text-xs text-gray-500 mt-1">對獎期別：{item.check.period}{item.msg.invoiceDate ? `（發票日期 ${item.msg.invoiceDate}）` : ''}</div>}
-                        {(item.check.isPartial || item.check.description?.includes('交界')) && <div className="text-xs text-orange-800 mt-1">{item.check.description}</div>}
+                        {(item.check.isPartial || isCloudPrize(item.check.prizeType) || item.check.description?.includes('交界')) && <div className="text-xs text-orange-800 mt-1">{item.check.description}</div>}
                     </div>
                     <div className="text-right flex flex-row sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto mt-2 sm:mt-0 border-t sm:border-0 pt-2 sm:pt-0 border-orange-200">
                         {item.check.period && isClaimExpired(item.check.period) ? (
@@ -625,28 +663,33 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                     <table className="min-w-full text-sm text-left">
                         <thead className="bg-gray-100 text-gray-600 font-medium sticky top-0 z-10">
                             <tr>
-                                <th className="px-4 py-2 w-24">日期</th>
-                                <th className="px-4 py-2 w-36">發票號碼</th>
-                                <th className="px-4 py-2">主旨／寄件人</th>
-                                <th className="px-4 py-2 w-24 text-right">結果</th>
+                                <th className="hidden sm:table-cell px-4 py-2 w-24">日期</th>
+                                <th className="px-3 sm:px-4 py-2 sm:w-36">發票號碼</th>
+                                <th className="hidden sm:table-cell px-4 py-2">主旨／寄件人</th>
+                                <th className="px-3 sm:px-4 py-2 w-24 text-right">結果</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-200 bg-white">
                             {scannedLog.slice(0, MAX_LISTED).map((item, idx) => (
                                 <tr key={idx} className={`hover:bg-gray-50 transition-colors ${item.check.isMatch ? "bg-red-50 hover:bg-red-100" : ""}`}>
-                                    <td className="px-4 py-3 text-gray-500 whitespace-nowrap text-xs">
+                                    <td className="hidden sm:table-cell px-4 py-3 text-gray-500 whitespace-nowrap text-xs">
                                         {formatDate(item.msg.internalDate)}
                                     </td>
-                                    <td className="px-4 py-3 font-mono font-medium text-gray-800">
-                                        {item.msg.fullNumber || item.msg.parsedNumber}
+                                    <td className="px-3 sm:px-4 py-3 text-gray-800">
+                                        <span className="font-mono font-medium">{item.msg.fullNumber || item.msg.parsedNumber}</span>
+                                        {/* 手機畫面窄，其他欄位放在號碼下方，結果才不會被擠到畫面外 */}
+                                        <div className="sm:hidden mt-0.5 text-xs text-gray-500 break-all">
+                                            {formatDate(item.msg.internalDate)}・{item.msg.subject}
+                                            {item.msg.from && <span className="block">{item.msg.from}</span>}
+                                        </div>
                                     </td>
-                                    <td className="px-4 py-3 text-gray-500 truncate max-w-[150px] text-xs">
+                                    <td className="hidden sm:table-cell px-4 py-3 text-gray-500 truncate max-w-[150px] text-xs">
                                         {item.msg.subject}
                                         {item.msg.from && <span className="block truncate" title={item.msg.from}>{item.msg.from}</span>}
                                     </td>
-                                    <td className="px-4 py-3 text-right">
+                                    <td className="px-3 sm:px-4 py-3 text-right">
                                         {item.check.isMatch ? (
-                                            <span className="text-red-700 font-bold text-xs bg-red-100 px-2 py-1 rounded-full">{resultLabel(item.check)}</span>
+                                            <span className="text-red-700 font-bold text-xs bg-red-100 px-2 py-1 rounded-full whitespace-nowrap">{resultLabel(item.check)}</span>
                                         ) : (
                                             <span className="text-gray-500 text-xs" title={item.check.description}>{item.msg.parsedNumber ? resultLabel(item.check) : item.msg.attachmentErrors ? '附件讀取失敗' : item.msg.protectedAttachments ? '附件有密碼（非發票）' : '未解析'}</span>
                                         )}

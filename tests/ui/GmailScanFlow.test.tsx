@@ -9,6 +9,8 @@ const gmail = vi.hoisted(() => ({
   list: vi.fn(), details: vi.fn(), revoke: vi.fn(async () => {}),
   AuthError: class extends Error { kind = 'expired'; },
 }));
+const cloud = vi.hoisted(() => ({ load: vi.fn() }));
+vi.mock('../../services/cloudPrizes', () => ({ loadCloudPrizeLists: cloud.load }));
 vi.mock('../../services/gmail', () => {
   let onToken: () => void = () => {};
   return {
@@ -41,6 +43,7 @@ const scan = async () => {
 };
 
 beforeEach(() => {
+  cloud.load.mockReset().mockResolvedValue({ lists: [], unpublished: [], failed: [] });
   localStorage.clear();
   gmail.details.mockReset();
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -100,6 +103,38 @@ describe('Gmail 掃描流程', () => {
     expect(screen.getByText(/有 1 封信的發票太多，每封只讀前 100 張/)).toBeInTheDocument();
     expect(screen.getByText('共 401 筆，只列出前 300 筆。')).toBeInTheDocument();
     expect(screen.getAllByRole('row')).toHaveLength(301);
+  });
+
+  const cloudList = (numbers: Record<string, string>, period = '115年 05~06月') => ({ period, prizes: { million: {}, twoThousand: numbers, eightHundred: {} } });
+
+  test('雲端發票專屬獎：字軌＋8 碼相同才算中；同時中一般獎項時取獎金高的', async () => {
+    cloud.load.mockResolvedValue({ lists: [cloudList({ AB: '1111110624121106' }), cloudList({ ZZ: '55555555' }, '115年 07~08月')], unpublished: [], failed: [] });
+    gmail.list.mockResolvedValue(ids(4));
+    gmail.details.mockImplementation(async (id: string) => ({
+      m0: message('m0', '11111106'), // 五獎 1,000 元＋雲端兩千元
+      m1: message('m1', WINNING), // 頭獎 20 萬＋雲端兩千元
+      m2: { ...message('m2', '11111106'), invoices: [{ parsedNumber: '11111106', fullNumber: 'CD11111106' }] }, // 字軌不同，只中五獎
+      m3: { ...message('m3', '55555555'), invoices: [{ parsedNumber: '55555555', fullNumber: 'ZZ55555555' }] }, // 發票日期是 6 月，不比對 7–8 月的清單
+    }[id]));
+    await scan();
+    expect(cloud.load).toHaveBeenCalledWith(['115年 07~08月', '115年 05~06月']);
+    expect(screen.getByText(/找到 4 張發票，其中 3 張中獎/)).toBeInTheDocument();
+    expect(getHistory().map(h => h.result.prizeType).sort()).toEqual(['五獎 (1000)', '頭獎 (20萬)', '雲端兩千元獎 (2000)'].sort());
+    expect(screen.getByText(/開獎前已印出紙本的不能領/)).toBeInTheDocument();
+  });
+
+  test('專屬獎清單較慢：先顯示一般獎項的結果，清單到了再補上；下載失敗時說明沒有比對', async () => {
+    let finish: (value: unknown) => void = () => {};
+    cloud.load.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    gmail.list.mockResolvedValue(ids(2));
+    gmail.details.mockImplementation(async (id: string) => message(id, id === 'm0' ? WINNING : '99999999'));
+    await scan();
+    expect(screen.getByText('中獎結果 (1)')).toBeInTheDocument();
+    expect(screen.getByText(/正在下載雲端發票專屬獎的清單/)).toBeInTheDocument();
+    await act(async () => finish({ lists: [cloudList({ AB: '99999999' })], unpublished: [], failed: ['115年 07~08月'] }));
+    expect(screen.getByText('中獎結果 (2)')).toBeInTheDocument();
+    expect(screen.getByText(/115年 07~08月 的雲端發票專屬獎清單下載失敗，這次沒有比對/)).toBeInTheDocument();
+    expect(getHistory()).toHaveLength(2);
   });
 
   test('搜尋信件時卡住也能停止', async () => {

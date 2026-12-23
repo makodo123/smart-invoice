@@ -7,7 +7,7 @@ import { summarizeUnclaimed } from '../utils/claims';
 import { recheckHistoryItem } from '../utils/historyRecheck';
 import { saveFile } from '../utils/saveFile';
 import {
-  addGmailWins, getHistory, getInvoiceData, HISTORY_LIMIT, restoreRecords, saveHistoryItem, saveHistoryList, saveInvoiceData, setHistoryClaimed,
+  saveWins, getHistory, getInvoiceData, HISTORY_LIMIT, restoreRecords, saveHistoryItem, saveHistoryList, saveInvoiceData, setHistoryClaimed,
 } from '../utils/storage';
 import { LIST } from './ui/fixtures';
 
@@ -80,7 +80,7 @@ describe('已領獎標記', () => {
     saveHistoryItem(item());
     setHistoryClaimed('a', true);
     saveHistoryItem(item({ id: 'b' }));
-    addGmailWins([item({ id: 'c', source: 'gmail' })]);
+    saveWins([item({ id: 'c', source: 'gmail' })]);
     expect(getHistory()).toHaveLength(1);
     expect(getHistory()[0]).toMatchObject({ id: 'b', claimedAt: expect.any(Number) });
     setHistoryClaimed('b', false);
