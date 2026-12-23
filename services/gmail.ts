@@ -8,6 +8,8 @@ export interface GmailMessage {
   parsedNumber?: string; // The 8 digits for checking
   fullNumber?: string;   // The full string (e.g. AB-12345678) for display
   subject?: string;
+  /** 寄件人信箱（標頭可以偽造，只供使用者核對） */
+  from?: string;
   invoices?: InvoiceNumber[];
   attachmentErrors?: number;
   /** 信件或附件中標示的發票日期（YYYY/MM/DD），用來判斷期別 */
@@ -42,11 +44,18 @@ const REQUEST_TIMEOUT_MS = 30_000;
 /** Google 暫時忙碌或用量限制時，等一下再試；仍失敗才算讀取失敗 */
 const RETRY_DELAYS_MS = [1000, 3000];
 
-const gmailFetch = async (url: string, attempt = 0): Promise<Response> => {
+/** 逾時或使用者按下停止時中止請求（較舊的瀏覽器沒有 AbortSignal.any，只套用逾時） */
+const requestSignal = (signal?: AbortSignal): AbortSignal => {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  return signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : timeout;
+};
+
+const gmailFetch = async (url: string, signal?: AbortSignal, attempt = 0): Promise<Response> => {
+  signal?.throwIfAborted();
   if (!accessToken) throw new GmailAuthError();
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: requestSignal(signal),
   });
   let isBusy = response.status === 429 || response.status >= 500;
   if (response.status === 401) {
@@ -65,7 +74,7 @@ const gmailFetch = async (url: string, attempt = 0): Promise<Response> => {
   }
   if (isBusy && attempt < RETRY_DELAYS_MS.length) {
     await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
-    return gmailFetch(url, attempt + 1);
+    return gmailFetch(url, signal, attempt + 1);
   }
   if (!response.ok) {
     // HTTP/2 回應沒有 statusText，所以一定要附上狀態碼
@@ -82,31 +91,29 @@ export interface InvoiceNumber {
 let tokenClient: any;
 let accessToken: string | null = null;
 
-const decodeBase64Url = (data: string): string => {
-  if (!data) return '';
+const decodeBase64UrlBytes = (data: string): Uint8Array => {
   const normalized = data.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = normalized + '==='.slice((normalized.length + 3) % 4);
+  const decoded = atob(normalized + '='.repeat((4 - normalized.length % 4) % 4));
+  const bytes = new Uint8Array(decoded.length);
+  for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
+  return bytes;
+};
+
+/** 信件內文最多讀取的 base64 長度（約 3 MB 文字）：正常的通知信遠小於此，避免超大信件卡住畫面。須為 4 的倍數 */
+const MAX_BODY_BASE64 = 4 * 1024 * 1024;
+
+const decodeBase64Url = (data: string): string => {
   try {
-    const decoded = atob(padded);
+    const bytes = decodeBase64UrlBytes(data.slice(0, MAX_BODY_BASE64));
     try {
-      return decodeURIComponent(
-        decoded
-          .split('')
-          .map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
-          .join('')
-      );
+      // stream：內容被截斷時，最後不完整的字不算錯誤
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: data.length > MAX_BODY_BASE64 });
     } catch {
-      return decoded;
+      return new TextDecoder('latin1').decode(bytes); // 不是 UTF-8 的信件：號碼與字軌仍讀得到
     }
   } catch {
     return '';
   }
-};
-
-const decodeBase64UrlBytes = (data: string): Uint8Array => {
-  const normalized = data.replace(/-/g, '+').replace(/_/g, '/');
-  const decoded = atob(normalized + '='.repeat((4 - normalized.length % 4) % 4));
-  return Uint8Array.from(decoded, character => character.charCodeAt(0));
 };
 
 /** labelled：緊接在「發票號碼」標示後的號碼；loose：文字中所有「2 碼字軌＋8 碼數字」 */
@@ -298,7 +305,10 @@ const getPdfParts = (payload: any): any[] => {
   return pdfParts;
 };
 
-const extractPdfInvoices = async (messageId: string, payload: any): Promise<{ invoices: InvoiceNumber[]; errors: number; protectedCount: number; invoiceDate?: string }> => {
+/** PDF 附件大小上限；發票與帳單通常不到 1 MB */
+const MAX_PDF_BYTES = 15 * 1024 * 1024;
+
+const extractPdfInvoices = async (messageId: string, payload: any, signal?: AbortSignal): Promise<{ invoices: InvoiceNumber[]; errors: number; protectedCount: number; invoiceDate?: string }> => {
   const pdfParts = getPdfParts(payload);
   if (pdfParts.length === 0) return { invoices: [], errors: 0, protectedCount: 0 };
   const { extractInvoicesFromPdf } = await import('./pdfInvoices.ts');
@@ -307,16 +317,19 @@ const extractPdfInvoices = async (messageId: string, payload: any): Promise<{ in
   let errors = 0;
   let protectedCount = 0;
   for (const part of pdfParts) {
+    signal?.throwIfAborted();
     try {
+      if (part.body?.size > MAX_PDF_BYTES) throw new Error('PDF attachment is too large');
       let data = part.body?.data;
       if (!data && part.body?.attachmentId) {
         const response = await gmailFetch(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${messageId}/attachments/${encodeURIComponent(part.body.attachmentId)}`
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${messageId}/attachments/${encodeURIComponent(part.body.attachmentId)}`,
+          signal,
         );
         data = (await response.json()).data;
       }
       if (!data) throw new Error('PDF attachment has no data');
-      const pdf = await extractInvoicesFromPdf(decodeBase64UrlBytes(data));
+      const pdf = await extractInvoicesFromPdf(decodeBase64UrlBytes(data), signal);
       if (pdf.passwordProtected) {
         protectedCount++;
         continue;
@@ -411,7 +424,7 @@ export const revokeAccessToken = async (): Promise<void> => {
  * @param query The Gmail search query (e.g. "label:電子發票 after:...")
  * @param maxCount Maximum number of emails to fetch (safety limit)
  */
-export const fetchInvoiceEmails = async (query: string, maxCount: number = 200): Promise<GmailMessage[]> => {
+export const fetchInvoiceEmails = async (query: string, maxCount: number = 200, signal?: AbortSignal): Promise<GmailMessage[]> => {
   const encodedQuery = encodeURIComponent(query);
   let messages: GmailMessage[] = [];
   let nextPageToken: string | undefined = undefined;
@@ -426,7 +439,7 @@ export const fetchInvoiceEmails = async (query: string, maxCount: number = 200):
       url += `&pageToken=${nextPageToken}`;
     }
 
-    const response = await gmailFetch(url);
+    const response = await gmailFetch(url, signal);
     const data = await response.json();
     
     if (data.messages && Array.isArray(data.messages)) {
@@ -443,11 +456,17 @@ export const fetchInvoiceEmails = async (query: string, maxCount: number = 200):
   return messages;
 };
 
+/** 只取信箱、不取顯示名稱：名稱可以隨意填寫，例如填成「財政部」 */
+export const senderAddress = (from: unknown): string | undefined => {
+  if (typeof from !== 'string') return undefined;
+  return (from.match(/<([^<>]+)>\s*$/)?.[1] ?? from).trim() || undefined;
+};
+
 /**
  * Fetch details for a specific message and try to extract the invoice number
  */
-export const fetchMessageDetails = async (messageId: string): Promise<GmailMessage> => {
-  const response = await gmailFetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${messageId}?format=full`);
+export const fetchMessageDetails = async (messageId: string, signal?: AbortSignal): Promise<GmailMessage> => {
+  const response = await gmailFetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${messageId}?format=full`, signal);
   const data = await response.json();
   const snippet = data.snippet || '';
   const internalDate = data.internalDate;
@@ -455,8 +474,9 @@ export const fetchMessageDetails = async (messageId: string): Promise<GmailMessa
   const headers = data.payload?.headers || [];
   const subjectHeader = headers.find((h: any) => h.name?.toLowerCase() === 'subject');
   const subject = subjectHeader ? subjectHeader.value : '\u7121\u4e3b\u65e8';
+  const from = senderAddress(headers.find((h: any) => h.name?.toLowerCase() === 'from')?.value);
   const textInvoices = extractInvoiceNumbersFromMessage(subject, snippet, data.payload);
-  const pdf = await extractPdfInvoices(messageId, data.payload);
+  const pdf = await extractPdfInvoices(messageId, data.payload, signal);
   const invoices = [...new Map([...textInvoices, ...pdf.invoices].map(invoice => [invoice.fullNumber, invoice])).values()];
   const invoiceDate = [...getPayloadTexts(data.payload), subject, snippet]
     .map(extractInvoiceDateFromText)
@@ -467,6 +487,7 @@ export const fetchMessageDetails = async (messageId: string): Promise<GmailMessa
     snippet,
     internalDate,
     subject,
+    from,
     invoices,
     attachmentErrors: pdf.errors,
     protectedAttachments: pdf.protectedCount,

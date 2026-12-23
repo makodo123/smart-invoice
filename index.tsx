@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import ErrorBoundary from './components/ErrorBoundary';
+import FramedNotice from './components/FramedNotice';
 import './index.css';
 
 // 字型由程式載入，連不到 Google Fonts 時不會擋住畫面（先用系統字型顯示）
@@ -15,11 +16,14 @@ if (!rootElement) {
   throw new Error("Could not find root element to mount to");
 }
 
+// 開發時允許嵌入（例如編輯器的預覽視窗）
+const isFramed = import.meta.env.PROD && window.self !== window.top;
+
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
     <ErrorBoundary>
-      <App />
+      {isFramed ? <FramedNotice /> : <App />}
     </ErrorBoundary>
   </React.StrictMode>
 );

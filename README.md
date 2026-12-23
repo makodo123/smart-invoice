@@ -128,7 +128,9 @@ Client ID 是公開資訊，可以提交進 repo；保護它的是上面的 Auth
 ### 安全性
 
 - **內容安全政策（CSP）**：正式版頁面帶有 `Content-Security-Policy`（設定在 `csp.ts`，由 `vite.config.ts` 只在 `npm run build` 時加入；開發模式需要內嵌程式所以不套用）。只允許執行自己的程式與 Google 登入元件，並載入 Google 字型；資料只能送到獎號來源、Gmail、Google 登入與 Gemini；新增外部服務時要一併更新 `csp.ts`。
-- **PDF 與信件解析**：pdf.js 6 起不使用 `eval`，PDF 內容不會觸發動態產生的程式碼；信件文字先合併連續空白再比對，避免惡意信件讓網頁卡住。
+- **PDF 與信件解析**：pdf.js 6 起不使用 `eval`，PDF 內容不會觸發動態產生的程式碼；信件文字先合併連續空白再比對，避免惡意信件讓網頁卡住。信件與 PDF 都限制讀取的大小，PDF 另外限制頁數（前 50 頁）與時間。
+- **防止嵌入**：正式版被其他網頁用 iframe 嵌入時只顯示連結，不顯示功能（GitHub Pages 不能設定 `frame-ancestors`）。
+- **共用網域**：同一個 `github.io` 帳號下的網站共用瀏覽器儲存空間；其他網站如果有漏洞，就可能讀到這裡的歷史紀錄與 Gemini 金鑰。
 - **GitHub Actions**：外部 actions 以 commit 編號固定版本；`.github/dependabot.yml` 每月開 PR 更新 actions 與 npm 套件。
 - **金鑰**：正式版不打包 Gemini 金鑰；Google OAuth Client ID 是公開資訊，不使用 Client Secret。
 
@@ -147,7 +149,7 @@ npm test
 | `tests/robustness.test.ts` | 儲存空間不足、資料損壞、獎號較晚更新、惡意信件、AI 錯誤說明 |
 | `tests/winningFeed.test.ts` | 多個獎號來源時採用最新一期 |
 | `tests/qrPhoto.test.ts` | 照片同時拍到左右兩個 QR Code |
-| `tests/pdfInvoices.test.ts` | PDF 附件，包含有密碼的帳單 |
+| `tests/pdfInvoices.test.ts` | PDF 附件，包含有密碼的帳單與惡意 PDF |
 | `tests/gmailLogin.test.ts` | Google 登入的各種失敗情況、忙碌時重試、中斷連線（使用模擬的 Google） |
 | `tests/csp.test.ts` | 內容安全政策 |
 | `tests/ui/` | 模擬使用者操作畫面，固定今天的日期，結果不會隨時間改變 |

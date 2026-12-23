@@ -40,24 +40,23 @@ interface ScanEntry {
 }
 
 interface Scan {
-  stopped: boolean;
+  readonly stopped: boolean;
+  /** 中止進行中的下載與 PDF 解析 */
+  signal: AbortSignal;
   stop: () => void;
   /** 按下停止時完成，讓掃描不必等還沒回應的請求 */
   whenStopped: Promise<null>;
 }
 
 const createScan = (): Scan => {
-  let resolveStopped: (value: null) => void = () => {};
-  const whenStopped = new Promise<null>(resolve => { resolveStopped = resolve; });
-  const scan: Scan = {
-    stopped: false,
-    whenStopped,
-    stop: () => {
-      scan.stopped = true;
-      resolveStopped(null);
-    },
+  const controller = new AbortController();
+  const { signal } = controller;
+  return {
+    signal,
+    get stopped() { return signal.aborted; },
+    stop: () => controller.abort(),
+    whenStopped: new Promise<null>(resolve => { signal.addEventListener('abort', () => resolve(null)); }),
   };
-  return scan;
 };
 
 const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) => {
@@ -227,7 +226,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     // 掃描中斷（授權過期、按下停止）時，已找到的中獎發票仍要存進歷史紀錄
     const entries = new Map<string, ScanEntry>();
     try {
-      const messages = await Promise.race([fetchInvoiceEmails(query, MAX_SCAN_MESSAGES), scan.whenStopped]);
+      const messages = await Promise.race([fetchInvoiceEmails(query, MAX_SCAN_MESSAGES, scan.signal), scan.whenStopped]);
       if (!messages) {
         setScanProgress('已停止掃描。');
         return;
@@ -250,7 +249,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       for (let index = 0; index < messages.length && !scan.stopped; index += SCAN_CONCURRENCY) {
         const batch = messages.slice(index, index + SCAN_CONCURRENCY);
         const detailsList = await Promise.race([
-          Promise.allSettled(batch.map(message => fetchMessageDetails(message.id))),
+          Promise.allSettled(batch.map(message => fetchMessageDetails(message.id, scan.signal))),
           scan.whenStopped,
         ]);
         if (!detailsList) break;
@@ -542,6 +541,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                 <span className="bg-red-500 w-2 h-5 rounded-full mr-2"></span>
                 中獎結果 ({results.length})
             </h3>
+            <p className="text-xs text-gray-500">信件可能是偽造的，領獎前請核對寄件人，並確認這張發票真的是你的。</p>
             {results.map((item, idx) => (
                 <div key={idx} className="bg-gradient-to-r from-yellow-50 to-orange-50 border border-orange-200 p-4 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center shadow-sm gap-3">
                     <div className="overflow-hidden w-full">
@@ -559,6 +559,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                            {item.msg.fullNumber || item.msg.parsedNumber}
                         </div>
                         <div className="text-xs text-gray-500 truncate max-w-full sm:max-w-[250px] mt-1">{item.msg.subject}</div>
+                        {item.msg.from && <div className="text-xs text-gray-500 break-all mt-1">寄件人：{item.msg.from}</div>}
                         {item.check.period && <div className="text-xs text-gray-500 mt-1">對獎期別：{item.check.period}{item.msg.invoiceDate ? `（發票日期 ${item.msg.invoiceDate}）` : ''}</div>}
                         {(item.check.isPartial || item.check.description?.includes('交界')) && <div className="text-xs text-orange-800 mt-1">{item.check.description}</div>}
                     </div>
@@ -604,7 +605,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                             <tr>
                                 <th className="px-4 py-2 w-24">日期</th>
                                 <th className="px-4 py-2 w-36">發票號碼</th>
-                                <th className="px-4 py-2">主旨</th>
+                                <th className="px-4 py-2">主旨／寄件人</th>
                                 <th className="px-4 py-2 w-24 text-right">結果</th>
                             </tr>
                         </thead>
@@ -619,6 +620,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                                     </td>
                                     <td className="px-4 py-3 text-gray-500 truncate max-w-[150px] text-xs">
                                         {item.msg.subject}
+                                        {item.msg.from && <span className="block truncate" title={item.msg.from}>{item.msg.from}</span>}
                                     </td>
                                     <td className="px-4 py-3 text-right">
                                         {item.check.isMatch ? (

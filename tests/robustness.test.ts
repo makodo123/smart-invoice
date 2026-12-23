@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { PrizeType, type CheckResult, type HistoryItem } from '../types';
 import { toInvoiceDigits } from '../utils/invoiceInput';
-import { exportFileName } from '../utils/export';
+import { buildInvoiceCSV, exportFileName } from '../utils/export';
 import { recheckHistoryItem } from '../utils/historyRecheck';
 import { aiErrorMessage, fetchLatestWinningNumbers } from '../services/gemini';
-import { extractInvoiceDateFromText, extractInvoiceNumbersFromMessage, findInvoiceNumbers } from '../services/gmail';
+import { extractInvoiceDateFromText, extractInvoiceNumbersFromMessage, findInvoiceNumbers, senderAddress } from '../services/gmail';
 import {
   clearHistory, getHistory, getInvoiceData, isHistoryUnsaved, removeHistoryItem, saveHistoryItem, saveInvoiceData, updateInvoiceResults, upsertTypedHistoryItem,
 } from '../utils/storage';
@@ -178,5 +178,40 @@ describe('切換期別與較晚取得的獎號', () => {
     expect(recheckHistoryItem({ ...typed, latestPeriod: JUL_AUG.period }, LIST).changed).toBe(false);
     // 期別在輸入之後才開始：不可能是那期的發票
     expect(recheckHistoryItem({ ...typed, timestamp: new Date(2026, 5, 28).getTime() }, LIST).changed).toBe(false);
+  });
+});
+
+describe('不可信任的信件內容', () => {
+  const base64Url = (data: string | Uint8Array) => Buffer.from(data as string).toString('base64url');
+  const body = (data: string) => ({ mimeType: 'text/plain', body: { data } });
+  const numbers = (data: string) => extractInvoiceNumbersFromMessage('', '', body(data)).map(invoice => invoice.fullNumber);
+
+  test('超大信件只讀前面的部分，中文字剛好被切斷也能正常解碼', () => {
+    const filler = '測'.repeat(2_000_000);
+    const started = performance.now();
+    // 結尾的號碼超過上限，不讀
+    expect(numbers(base64Url(`AB-12345678 ${filler} CD-87654321`))).toEqual(['AB12345678']);
+    // 只有 8 碼時要認得中文標示「發票號碼」，解碼失敗就讀不到；三種開頭長度讓切斷點落在字的不同位置
+    for (const prefix of ['', 'x', 'xx']) expect(numbers(base64Url(`${prefix}發票號碼 12345678 ${filler}`))).toEqual(['12345678']);
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
+  test('不是 UTF-8 的信件（例如 Big5）仍讀得到字軌與號碼', () => {
+    const big5 = Uint8Array.from([0xb5, 0x6f, 0xb2, 0xbc, 0x20, ...Buffer.from('AB-12345678')]);
+    expect(numbers(base64Url(big5))).toEqual(['AB12345678']);
+    expect(numbers('%%%')).toEqual([]);
+  });
+
+  test('寄件人只顯示信箱，不採用可以隨意填寫的名稱', () => {
+    expect(senderAddress('"財政部 <gov@mof.gov.tw>" <evil@example.com>')).toBe('evil@example.com');
+    expect(senderAddress('shop@example.com')).toBe('shop@example.com');
+    expect(senderAddress(undefined)).toBeUndefined();
+  });
+
+  test('CSV：全形運算符號、換行或空白開頭的公式都只當成文字', () => {
+    const row = (storeName: string) => buildInvoiceCSV([{ invoiceNumber: '12345678', date: '', amount: 1, storeName }]);
+    for (const name of ['=1+1', '＝1+1', '＋1', '－1', '＠A1', ' =1+1']) expect(row(name)).toContain(`,'${name},`);
+    expect(row('\n=1+1')).toContain(`"'\n=1+1"`);
+    expect(row('全家 A=B 店')).toContain(',全家 A=B 店,');
   });
 });

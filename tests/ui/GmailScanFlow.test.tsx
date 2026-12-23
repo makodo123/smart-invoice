@@ -75,7 +75,17 @@ describe('Gmail 掃描流程', () => {
     await scan();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '停止掃描' })); });
     expect(screen.getByText(/已停止掃描（5\/8）/)).toBeInTheDocument();
+    // 進行中的下載與 PDF 解析也一併中止
+    expect(gmail.details.mock.lastCall![1].aborted).toBe(true);
     expect(getHistory()).toHaveLength(1);
+  });
+
+  test('中獎結果顯示寄件人信箱，並提醒信件可能是偽造的', async () => {
+    gmail.list.mockResolvedValue(ids(1));
+    gmail.details.mockImplementation(async (id: string) => ({ ...message(id, WINNING), from: 'someone@example.com' }));
+    await scan();
+    expect(screen.getByText('寄件人：someone@example.com')).toBeInTheDocument();
+    expect(screen.getByText(/信件可能是偽造的/)).toBeInTheDocument();
   });
 
   test('搜尋信件時卡住也能停止', async () => {
