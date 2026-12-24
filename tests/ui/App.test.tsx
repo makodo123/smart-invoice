@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { checkAgainstPeriods } from '../../utils/checkLogic';
 import { LIST } from './fixtures';
@@ -18,6 +18,8 @@ const HOUR = 60 * 60 * 1000;
 
 beforeEach(() => {
   localStorage.clear();
+  window.history.replaceState(null, '', '/');
+  vi.stubGlobal('scrollTo', vi.fn());
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(2026, 9, 29, 12, 0));
   fetchLatest.mockReset().mockResolvedValue({ data: LIST, source: 'live', fetchedAt: Date.now() });
@@ -25,7 +27,13 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
+
+/** 切換主要分頁（對獎、獎號、Gmail、紀錄） */
+const tabButton = (name: RegExp) => within(screen.getByRole('navigation', { name: '主要功能' })).getByRole('button', { name });
+const openTab = (name: RegExp) => fireEvent.click(tabButton(name));
+const heading = (name: string) => screen.queryByRole('heading', { name });
 
 const returnToPage = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
 
@@ -34,6 +42,7 @@ describe('已過領獎期限的期別', () => {
 
   test('不列在期別頁籤；選取的期別過期後改選還能領的期別', async () => {
     await act(async () => { render(<App />); });
+    openTab(/獎號/);
     expect(periodTabs()).toEqual(['115年 07~08月', '115年 05~06月']); // 3–4 月期領到 9/7
     fireEvent.click(screen.getAllByRole('tab')[1]);
     expect(screen.getByRole('heading', { name: '115年 05~06月' })).toBeInTheDocument();
@@ -61,14 +70,16 @@ describe('新一期開獎', () => {
   test('手機裡存著上一期的獎號：更新後自動顯示並比對最新一期', async () => {
     seedOldCache();
     await act(async () => { render(<App />); });
+    expect(screen.getByText(/同時比對 115年 07~08月/)).toBeVisible();
+    openTab(/獎號/);
     expect(selected()).toBe('115年 07~08月');
-    expect(screen.getByText(/同時比對 115年 07~08月/)).toBeInTheDocument();
   });
 
   test('使用者自己選了較舊的期別：更新後保留選擇；選回最新一期後又會跟著換', async () => {
     fetchLatest.mockResolvedValueOnce({ data: LIST.slice(1), source: 'live', fetchedAt: 1 });
     vi.setSystemTime(new Date(2026, 8, 5));
     await act(async () => { render(<App />); });
+    openTab(/獎號/);
     fireEvent.click(screen.getAllByRole('tab')[1]);
     fetchLatest.mockResolvedValue({ data: LIST.slice(1), source: 'live', fetchedAt: 1 });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /更新號碼/ })); });
@@ -77,6 +88,79 @@ describe('新一期開獎', () => {
     fetchLatest.mockResolvedValue({ data: LIST, source: 'live', fetchedAt: 1 });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /更新號碼/ })); });
     expect(selected()).toBe('115年 07~08月');
+  });
+});
+
+describe('主要分頁', () => {
+  const start = async () => { await act(async () => { render(<App />); }); };
+  const typeNumber = (value: string) => fireEvent.change(screen.getByLabelText('發票號碼'), { target: { value } });
+
+  test('開啟時在「對獎」；每個分頁只顯示自己的內容，標示目前所在', async () => {
+    await start();
+    expect(tabButton(/對獎/)).toHaveAttribute('aria-current', 'page');
+    const visibleHeadings = () => screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent);
+    expect(visibleHeadings()).toEqual(['快速對獎', '雲端發票專屬獎']);
+    for (const [name, title] of [[/獎號/, '115年 07~08月'], [/Gmail/, 'Gmail 自動對獎'], [/紀錄/, '歷史紀錄']] as const) {
+      openTab(name);
+      expect(tabButton(name)).toHaveAttribute('aria-current', 'page');
+      expect(tabButton(/對獎/)).not.toHaveAttribute('aria-current');
+      expect(visibleHeadings().map(text => text?.trim())).toEqual([title]);
+    }
+  });
+
+  test('切換後再回來，輸入到一半的號碼還在', async () => {
+    await start();
+    typeNumber('12');
+    openTab(/獎號/);
+    openTab(/對獎/);
+    await waitFor(() => expect(heading('快速對獎')).toBeInTheDocument());
+    expect(screen.getByLabelText('發票號碼')).toHaveValue('12');
+  });
+
+  test('網址記住分頁；在其他分頁之間切換後，按一次返回就回到「對獎」', async () => {
+    window.history.replaceState(null, '', '/#records');
+    await start();
+    expect(heading('歷史紀錄')).toBeInTheDocument();
+    cleanup();
+
+    window.history.replaceState(null, '', '/');
+    await start();
+    openTab(/獎號/);
+    openTab(/Gmail/);
+    openTab(/紀錄/);
+    expect(window.location.hash).toBe('#records');
+    await act(async () => { window.history.back(); await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(window.location.hash).toBe('');
+    expect(heading('快速對獎')).toBeInTheDocument();
+  });
+
+  test('對獎後顯示紀錄摘要與未領張數，按下去看紀錄', async () => {
+    await start();
+    expect(screen.queryByRole('button', { name: /看紀錄/ })).not.toBeInTheDocument();
+    typeNumber('54348835');
+    typeNumber('000');
+    const summary = screen.getByRole('button', { name: /看紀錄/ });
+    expect(summary).toHaveTextContent('已記錄 2 筆，還有 1 張中獎沒領（剩 68 天）');
+    expect(tabButton(/紀錄，1 張中獎發票還沒領/)).toBeInTheDocument();
+    fireEvent.click(summary);
+    expect(heading('歷史紀錄')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '標記 54348835 已領獎' }));
+    expect(tabButton(/^紀錄$/)).toBeInTheDocument();
+  });
+
+  test('新一期開獎後的重新對獎提醒，在任何分頁都看得到', async () => {
+    localStorage.setItem('invoice_history', JSON.stringify([{
+      id: 'a', number: '54348835', timestamp: new Date(2026, 8, 10).getTime(), source: 'manual',
+      result: { isMatch: false, prizeType: '未中獎', period: '115年 05~06月' }, checkedPeriods: ['115年 05~06月'],
+    }]));
+    window.history.replaceState(null, '', '/#gmail');
+    await start();
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('其中 1 張中獎或疑似中獎：54348835（頭獎）');
+    fireEvent.click(within(alert).getByRole('button', { name: '看紀錄' }));
+    expect(heading('歷史紀錄')).toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole('button', { name: '關閉提示' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
 

@@ -161,6 +161,10 @@ export const awaitingDrawOf = (date: Date, list: WinningNumbers[]): CheckResult[
   return { period: upcoming.period, drawDate: formatMonthDay(upcoming.drawDate) };
 };
 
+/** 末 3 碼對中、要輸入完整號碼才知道獎項：至少六獎（可能更高）或與特別獎／特獎末碼相同 */
+export const needsFullNumber = (result: CheckResult | null): boolean =>
+  Boolean(result?.isMatch && (result.mayBeHigher || result.isPartial) && !(result.period && isClaimExpired(result.period)));
+
 /** 結果的簡短標籤（歷史紀錄、其他期別列表、連續掃描清單共用） */
 export const resultLabel = (res: CheckResult): string => {
   if (res.periodUnknown) return res.awaitingDraw ? `屬於 ${res.awaitingDraw.period}，${res.awaitingDraw.drawDate} 開獎` : '期別不明';

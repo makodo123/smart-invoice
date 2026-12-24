@@ -5,6 +5,9 @@
 body {
   font-family: 'Noto Sans TC', sans-serif;
   background-color: #f3f4f6;
+  /* 手機橫放時避開瀏海；底部的安全距離由分頁列處理 */
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 .custom-scrollbar::-webkit-scrollbar {

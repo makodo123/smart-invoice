@@ -32,7 +32,7 @@ const WinningTable: React.FC<Props> = ({ data, periods, selectedIndex, onSelectP
   };
 
   return (
-    <div className="bg-white rounded-2xl shadow-lg p-6 mb-6 border border-gray-100 relative overflow-hidden transition-all hover:shadow-xl">
+    <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100 relative overflow-hidden transition-all hover:shadow-xl">
       <div className="absolute top-0 right-0 p-4 opacity-5 pointer-events-none">
         <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-red-600"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
       </div>
@@ -85,6 +85,9 @@ const WinningTable: React.FC<Props> = ({ data, periods, selectedIndex, onSelectP
             </button>
           ))}
         </div>
+      )}
+      {periods.length > 1 && (
+        <p className="-mt-3 mb-5 text-xs text-gray-500 relative z-10">輸入號碼與 Gmail 掃描會比對選取的期別和前一期。</p>
       )}
 
       {!data && !loading && (

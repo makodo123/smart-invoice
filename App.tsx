@@ -2,9 +2,17 @@ import React, { useEffect, useState, useRef } from 'react';
 import WinningTable from './components/WinningTable';
 import CheckSection from './components/CheckSection';
 import CloudPrizeSection from './components/CloudPrizeSection';
+import HistorySection from './components/HistorySection';
+import RecordSummary from './components/RecordSummary';
+import TabBar from './components/TabBar';
+import UnsavedWarning from './components/UnsavedWarning';
 import GmailCheckSection from './components/GmailCheckSection';
 import { WinningNumbers } from './types';
+import { summarizeUnclaimed } from './utils/claims';
 import { getClaimablePeriods } from './utils/period';
+import { useRecheck } from './utils/useRecheck';
+import { useRecords } from './utils/useRecords';
+import { useTab } from './utils/useTab';
 import { fetchLatestWinningNumbers, getCachedWinningNumbers, hasGeminiApiKey, CACHE_DURATION, FALLBACK_WINNING_NUMBERS, WinningNumbersSource } from './services/gemini';
 
 /** 是否從手機主畫面開啟（已加到主畫面就不必再提示） */
@@ -27,6 +35,9 @@ const App: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [offlineNotice, setOfflineNotice] = useState<{ source: Exclude<WinningNumbersSource, 'live'>; fetchedAt: number | null } | null>(null);
+  const { tab, selectTab } = useTab();
+  const { history, invoices } = useRecords();
+  const { notice: recheckNotice, recheck, dismiss: dismissRecheck } = useRecheck(winningNumbersList);
   const hasFetched = useRef(false);
   const inFlight = useRef(false);
   const lastLoadedAt = useRef(0);
@@ -107,14 +118,26 @@ const App: React.FC = () => {
   const periods = claimableList.map(w => w.period);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-purple-50 p-4 md:p-8">
+    <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-purple-50 p-4 pb-24 md:p-8">
       <main className="max-w-3xl mx-auto">
-        <header className="text-center mb-8 pt-4">
+        <header className="text-center mb-5 md:mb-8 pt-2 md:pt-4">
           <h1 className="text-3xl md:text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-purple-600 mb-2">
             統一發票智慧對獎
           </h1>
           <p className="text-gray-500 font-medium">輸入號碼 • 掃描 QR Code • Gmail 自動對獎</p>
         </header>
+
+        <TabBar tab={tab} onSelect={selectTab} unclaimedCount={summarizeUnclaimed(history)?.count ?? 0} />
+
+        {recheckNotice && (
+          <div className={`mb-6 p-4 rounded-xl border text-sm flex items-start justify-between gap-3 ${recheckNotice.hasWinners ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-blue-50 text-blue-800 border-blue-200'}`} role="alert">
+            <span>
+              {recheckNotice.text}
+              {tab !== 'records' && <button type="button" onClick={() => selectTab('records')} className="ml-1 underline font-bold">看紀錄</button>}
+            </span>
+            <button onClick={dismissRecheck} className="shrink-0 opacity-70 hover:opacity-100" aria-label="關閉提示">✕</button>
+          </div>
+        )}
 
         {successMessage && (
           <div className="bg-green-50 border-l-4 border-green-500 p-4 mb-6 rounded-r shadow-sm flex items-center justify-between transition-all">
@@ -183,10 +206,15 @@ const App: React.FC = () => {
         )}
 
 
-        {/* 最常用的對獎放最上面，手機上不用先捲過整張獎號表 */}
-        <CheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} />
+        {/* 切換分頁時只隱藏、不移除：輸入到一半的號碼、進行中的 Gmail 掃描都會保留 */}
+        <div hidden={tab !== 'check'}>
+          <CheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} onRefresh={() => loadData(true)} />
+          <UnsavedWarning />
+          <RecordSummary history={history} onOpen={() => selectTab('records')} />
+          <CloudPrizeSection winningNumbersList={winningNumbersList} />
+        </div>
 
-        <div className="mt-6">
+        <div hidden={tab !== 'numbers'}>
           <WinningTable 
             data={currentWinningNumbers} 
             periods={periods}
@@ -197,11 +225,14 @@ const App: React.FC = () => {
           />
         </div>
 
-        <CloudPrizeSection winningNumbersList={winningNumbersList} />
+        <div hidden={tab !== 'gmail'}>
+          <GmailCheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} />
+        </div>
 
-        {/* Gmail Check */}
-        <GmailCheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} />
-        
+        <div hidden={tab !== 'records'}>
+          <HistorySection history={history} invoices={invoices} onRestored={recheck} />
+        </div>
+
         <footer className="text-center mt-12 text-gray-500 text-sm">
           <p>資料來源：財政部電子發票整合服務平台</p>
           <p className="mt-1 text-xs">中獎與否請以財政部公告為準</p>

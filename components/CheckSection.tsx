@@ -1,31 +1,24 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { WinningNumbers, CheckResult, PrizeType, HistoryItem, InvoiceData } from '../types';
-import { checkAgainstPeriods, pickBestResult, resultLabel, shortResultLabel } from '../utils/checkLogic';
+import { WinningNumbers, CheckResult, PrizeType, InvoiceData } from '../types';
+import { checkAgainstPeriods, needsFullNumber, pickBestResult, resultLabel } from '../utils/checkLogic';
 import { aiErrorMessage, analyzeInvoice, hasGeminiApiKey, hasBuiltInGeminiApiKey, getGeminiApiKey, setUserGeminiApiKey } from '../services/gemini';
 import { compressImage, UnreadableImageError } from '../utils/imageUtils';
 import { toInvoiceDigits } from '../utils/invoiceInput';
 import { readLocal, writeLocal } from '../utils/localStore';
-import { exportToCSV } from '../utils/export';
-import {
-  getHistory, saveHistoryItem, upsertTypedHistoryItem, clearHistory, saveInvoiceData, getInvoiceData, isHistoryUnsaved,
-  clearInvoiceData, saveHistoryList, updateInvoiceResults, removeHistoryItem, setHistoryClaimed, STORAGE_CHANGE_EVENT,
-} from '../utils/storage';
+import { removeHistoryItem, saveHistoryItem, saveInvoiceData, upsertTypedHistoryItem } from '../utils/storage';
 import { estimateNetPrize, OFFICIAL_CLAIM_INFO_URL } from '../utils/prize';
-import { recheckHistory } from '../utils/historyRecheck';
 import { decodeQRFromImage, NOT_INVOICE_QR_HINT, parseTaiwanInvoiceQR } from '../utils/qrScanner';
 import { drawStatus, formatMonthDay, formatShortDate, getClaimablePeriods, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter, parseInvoiceDate } from '../utils/period';
-import { canMarkClaimed } from '../utils/claims';
-import { isCloudPrize } from '../utils/cloudPrizes';
 import { drawDayEvent } from '../utils/calendar';
 import { siteUrl } from '../utils/siteUrl';
 import { QrScannerModal } from './QrScannerModal';
-import BackupSection from './BackupSection';
 import CalendarLinks from './CalendarLinks';
-import UnclaimedReminder from './UnclaimedReminder';
 
 interface Props {
   winningNumbersList: WinningNumbers[];
   selectedIndex: number;
+  /** 重新下載獎號 */
+  onRefresh?: () => void;
 }
 
 type Notice = { tone: 'info' | 'warn' | 'error'; text: string };
@@ -46,18 +39,11 @@ const QUICK_MODE_KEY = 'continuous_check_mode';
 
 const readQuickMode = () => readLocal(QUICK_MODE_KEY) !== 'false';
 
-/** 末 3 碼對中、要輸入完整號碼才知道獎項：至少六獎（可能更高）或與特別獎／特獎末碼相同 */
-const needsFullNumber = (result: CheckResult | null): boolean =>
-  Boolean(result?.isMatch && (result.mayBeHigher || result.isPartial) && !(result.period && isClaimExpired(result.period)));
-
 /** 只和已過領獎期限的期別相同：不能領獎，不必再核對完整號碼 */
 const isExpiredMatch = (result: CheckResult | null): boolean =>
   Boolean(result?.isMatch && result.period && isClaimExpired(result.period));
 
-const formatHistoryTime = (timestamp: number) =>
-  new Date(timestamp).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
-
-const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) => {
+const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRefresh }) => {
   const [inputNum, setInputNum] = useState('');
   // 目前畫面上的對獎結果屬於哪個號碼（連續對獎時，輸入下一張的途中仍顯示上一張的結果）
   const [checkedNumber, setCheckedNumber] = useState('');
@@ -68,11 +54,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
   const [scannedData, setScannedData] = useState<InvoiceData | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
-  const [history, setHistory] = useState<HistoryItem[]>(() => getHistory());
-  const [invoiceList, setInvoiceList] = useState<InvoiceData[]>(() => getInvoiceData());
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [confirmClear, setConfirmClear] = useState(false);
-  const [winsOnly, setWinsOnly] = useState(false);
   const [hasApiKey, setHasApiKey] = useState(() => hasGeminiApiKey());
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [aiKeyInput, setAiKeyInput] = useState(() => (hasBuiltInGeminiApiKey() ? '' : getGeminiApiKey()));
@@ -82,56 +64,10 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
   const isReady = winningNumbersList.length > 0;
   const result = pickBestResult(results);
   const otherResults = results.filter(item => item !== result);
-  const visibleHistory = winsOnly ? history.filter(item => item.result.isMatch) : history;
   const upcoming = isReady ? nextPeriodAfter(winningNumbersList[0].period) : null;
   const upcomingStatus = upcoming ? drawStatus(upcoming.drawDate) : null;
   // 開獎當天號碼通常下午才公布，當天仍提醒該期發票要等開獎
   const upcomingNotDrawn = upcomingStatus === 'upcoming' || upcomingStatus === 'today';
-
-  // 歷史紀錄可能被 Gmail 區塊或其他分頁改動，統一從 localStorage 重新讀取
-  useEffect(() => {
-    const reload = () => {
-      setHistory(getHistory());
-      setInvoiceList(getInvoiceData());
-    };
-    window.addEventListener(STORAGE_CHANGE_EVENT, reload);
-    window.addEventListener('storage', reload);
-    return () => {
-      window.removeEventListener(STORAGE_CHANGE_EVENT, reload);
-      window.removeEventListener('storage', reload);
-    };
-  }, []);
-
-  /** 替歷史紀錄中當時尚未開獎的發票，用目前的獎號重新對獎 */
-  const recheckAll = () => {
-    if (!isReady) return;
-    const { history: updated, changed, dirty } = recheckHistory(getHistory(), winningNumbersList);
-    if (!dirty) return;
-    saveHistoryList(updated);
-    setHistory(updated);
-    updateInvoiceResults(changed.filter(item => item.source === 'scan').map(item => ({
-      invoiceNumber: item.number,
-      date: item.invoiceDate ?? '',
-      period: item.result.period,
-      prize: resultLabel(item.result),
-      prizeAmount: item.result.isMatch && !item.result.isPartial ? item.result.amount : 0,
-    })));
-    if (changed.length > 0) {
-      const winners = changed.filter(item => item.result.isMatch);
-      setNotice({
-        tone: winners.length > 0 ? 'warn' : 'info',
-        text: `新一期獎號已公布，已為 ${changed.length} 筆歷史紀錄重新對獎` +
-          (winners.length > 0
-            ? `，其中 ${winners.length} 張中獎或疑似中獎：${winners.slice(0, 3).map(item => `${item.number}（${resultLabel(item.result)}）`).join('、')}${winners.length > 3 ? ' 等' : ''}。`
-              // 只有末幾碼的紀錄要找出發票、輸入完整號碼，才知道實際獎項
-              + (winners.some(item => needsFullNumber(item.result)) ? '請找出這些發票，輸入完整 8 碼確認獎項。' : '')
-            : '，皆未中獎。'),
-      });
-    }
-  };
-
-  // 新一期開獎（獎號更新）後自動重新對獎
-  useEffect(recheckAll, [winningNumbersList]);
 
   // 獎號更新或切換期別時重新對獎
   useEffect(() => {
@@ -144,10 +80,10 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
   const saveTypedNumber = (num: string, checks: CheckResult[]) => {
     const best = pickBestResult(checks);
     if (!best) return;
-    setHistory(upsertTypedHistoryItem({
+    upsertTypedHistoryItem({
       id: `${Date.now()}`, number: num, timestamp: Date.now(), result: best, latestPeriod: winningNumbersList[0].period,
       source: 'manual', checkedPeriods: checks.flatMap(item => (item.period ? [item.period] : [])),
-    }));
+    });
   };
 
   /** 連續對獎的紀錄每筆都是一張發票，不像一般模式會把補字、退格合併成同一筆 */
@@ -155,10 +91,10 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
     const best = pickBestResult(checks);
     if (!best) return null;
     const id = `${Date.now()}-${num}`;
-    setHistory(saveHistoryItem({
+    saveHistoryItem({
       id, number: num, timestamp: Date.now(), result: best, latestPeriod: winningNumbersList[0].period,
       source: 'manual', checkedPeriods: checks.flatMap(item => (item.period ? [item.period] : [])),
-    }));
+    });
     return id;
   };
 
@@ -208,7 +144,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
 
     if (pendingWin) {
       if (!num.endsWith(pendingWin.number)) {
-        setNotice({ tone: 'warn', text: `完整號碼 ${num} 的末 3 碼是 ${num.slice(-3)}，和剛才對中的 ${pendingWin.number} 不同，請確認有沒有打錯。${pendingWin.number} 的紀錄仍保留在下方歷史紀錄。` });
+        setNotice({ tone: 'warn', text: `完整號碼 ${num} 的末 3 碼是 ${num.slice(-3)}，和剛才對中的 ${pendingWin.number} 不同，請確認有沒有打錯。${pendingWin.number} 那筆仍保留在「紀錄」。` });
       } else {
         removeHistoryItem(pendingWin.historyId);
       }
@@ -285,17 +221,17 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
     setNotice(null);
     if (!best) return null;
 
-    setHistory(saveHistoryItem({
+    saveHistoryItem({
       id: `${Date.now()}-${data.invoiceNumber}`, number: data.invoiceNumber, timestamp: Date.now(), result: best, latestPeriod: winningNumbersList[0]?.period,
       source: 'scan', invoiceDate: data.date || undefined,
       checkedPeriods: checks.flatMap(item => (item.period ? [item.period] : [])),
-    }));
-    setInvoiceList(saveInvoiceData({
+    });
+    saveInvoiceData({
       ...data,
       period: best.period,
       prize: resultLabel(best),
       prizeAmount: best.isMatch && !best.isPartial ? best.amount : 0,
-    }));
+    });
     return best;
   };
 
@@ -375,33 +311,6 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
     }
   };
 
-  /** 刪除後把焦點移到下一筆（沒有就上一筆、輸入框），用鍵盤可以連續刪除 */
-  const deleteHistoryItem = (id: string, button: HTMLElement) => {
-    const buttons = [...document.querySelectorAll<HTMLElement>('[data-delete-history]')];
-    const index = buttons.indexOf(button);
-    (buttons[index + 1] ?? buttons[index - 1] ?? inputRef.current)?.focus({ preventScroll: true });
-    setHistory(removeHistoryItem(id));
-  };
-
-  const handleClearAll = () => {
-    if (!confirmClear) {
-      setConfirmClear(true);
-      return;
-    }
-    clearHistory();
-    clearInvoiceData();
-    setHistory([]);
-    setInvoiceList([]);
-    setConfirmClear(false);
-  };
-
-  // 「確定清除？」幾秒內沒按就恢復
-  useEffect(() => {
-    if (!confirmClear) return;
-    const timer = setTimeout(() => setConfirmClear(false), 4000);
-    return () => clearTimeout(timer);
-  }, [confirmClear]);
-
   const saveAiKey = () => {
     setUserGeminiApiKey(aiKeyInput);
     setHasApiKey(hasGeminiApiKey());
@@ -439,7 +348,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
       </h2>
       {comparePeriods.length > 0 && (
         <p className="text-xs text-gray-500 mb-4">
-          輸入號碼會{comparePeriods.length > 1 ? '同時' : ''}比對 {comparePeriods.map(item => (isClaimExpired(item.period) ? `${item.period}（已過領獎期限）` : item.period)).join(' 和 ')}。{getClaimablePeriods(winningNumbersList).length > 1 ? '可在下方獎號表切換期別；' : ''}掃描發票會自動選對期別。
+          輸入號碼會{comparePeriods.length > 1 ? '同時' : ''}比對 {comparePeriods.map(item => (isClaimExpired(item.period) ? `${item.period}（已過領獎期限）` : item.period)).join(' 和 ')}。{getClaimablePeriods(winningNumbersList).length > 1 ? '可在「獎號」切換期別；' : ''}掃描發票會自動選對期別。
         </p>
       )}
       {!isReady && (
@@ -452,7 +361,12 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
         <div className="text-xs text-indigo-700 bg-indigo-50 rounded-lg px-3 py-2 mb-4">
           {upcomingStatus === 'upcoming' && `下一期 ${upcoming.period} 將於 ${formatMonthDay(upcoming.drawDate)} 開獎。`}
           {upcomingStatus === 'today' && `今天（${formatMonthDay(upcoming.drawDate)}）是 ${upcoming.period} 開獎日，號碼通常下午公布；公布後幾小時內，重新開啟網站就會看到新號碼。`}
-          {upcomingStatus === 'drawn' && `${upcoming.period} 已於 ${formatMonthDay(upcoming.drawDate)} 開獎，請按下方「更新號碼」取得最新獎號。`}
+          {upcomingStatus === 'drawn' && (
+            <>
+              {upcoming.period} 已於 {formatMonthDay(upcoming.drawDate)} 開獎，但還沒有這期的獎號。
+              {onRefresh && <button type="button" onClick={onRefresh} className="ml-1 py-1 underline font-bold hover:opacity-80">更新號碼</button>}
+            </>
+          )}
           {upcomingStatus === 'upcoming' && <CalendarLinks event={drawDayEvent(upcoming.drawDate, siteUrl())} label="每期開獎提醒我" />}
         </div>
       )}
@@ -680,110 +594,6 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) =>
           </div>
         )}
       </div>
-
-      {/* History & Export */}
-      {history.length > 0 && (
-        <div className="mt-8 border-t border-gray-100 pt-6">
-          <div className="flex flex-wrap justify-between items-center gap-y-2 mb-4">
-            <h3 className="font-bold text-gray-700 flex items-center">
-              <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-gray-500"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-              歷史紀錄
-            </h3>
-            <label className="ml-3 mr-auto flex items-center gap-1 text-xs text-gray-500 cursor-pointer select-none">
-              <input type="checkbox" checked={winsOnly} onChange={(e) => setWinsOnly(e.target.checked)} className="accent-indigo-600" />
-              只看中獎
-            </label>
-            <div className="flex gap-3 items-center">
-              {invoiceList.length > 0 && (
-                <button
-                  onClick={() => exportToCSV(invoiceList)}
-                  className="text-xs bg-green-50 text-green-800 hover:bg-green-100 px-3 py-1 rounded transition-colors flex items-center"
-                  title="匯出掃描過的發票（CSV 檔，可用 Excel 開啟）；手動輸入的號碼不會匯出"
-                >
-                  <svg aria-hidden="true" className="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                  匯出掃描的發票 ({invoiceList.length})
-                </button>
-              )}
-              {confirmClear && (
-                <button onClick={() => setConfirmClear(false)} className="text-xs text-gray-500 hover:text-gray-700">取消</button>
-              )}
-              <button
-                onClick={handleClearAll}
-                className={`text-xs transition-colors ${confirmClear ? 'text-white bg-red-600 hover:bg-red-700 px-2 py-1 rounded font-bold' : 'text-gray-500 hover:text-red-700'}`}
-              >
-                {confirmClear ? '確定清除所有紀錄與掃描的發票？' : '清除全部'}
-              </button>
-            </div>
-          </div>
-          {isHistoryUnsaved() && (
-            <p className="mb-3 text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2" role="status">
-              瀏覽器無法儲存紀錄（空間不足，或網站資料被封鎖），關閉網頁後新的紀錄就會消失。中獎號碼請先抄下來。
-            </p>
-          )}
-          <UnclaimedReminder history={history} />
-          <div className="space-y-2 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
-            {winsOnly && visibleHistory.length === 0 && (
-              <p className="text-center text-sm text-gray-500 py-4">目前沒有中獎紀錄</p>
-            )}
-            {visibleHistory.map(item => (
-              <div key={item.id} className="flex justify-between items-center gap-3 bg-gray-50 p-3 rounded-lg text-sm border border-transparent hover:border-gray-200 transition-colors">
-                <div className="flex flex-col min-w-0">
-                  <span className="font-mono font-medium text-gray-800 text-lg tracking-wider">{(isCloudPrize(item.result.prizeType) && item.result.matchedNumber) || item.number}</span>
-                  <div className="flex flex-wrap items-center gap-x-2 mt-0.5 text-xs text-gray-500">
-                    <span className="whitespace-nowrap">{formatHistoryTime(item.timestamp)}</span>
-                    {item.result.period && <span className="whitespace-nowrap">· {item.result.period}</span>}
-                    {!item.result.period && item.result.awaitingDraw && (
-                      <span className="whitespace-nowrap">· {item.result.awaitingDraw.period}（尚無獎號）</span>
-                    )}
-                  </div>
-                  {item.recheckedAt && (
-                    <span className="text-xs text-indigo-700 mt-0.5">新一期開獎後已重新對獎（{formatHistoryTime(item.recheckedAt)}）</span>
-                  )}
-                  {canMarkClaimed(item) && (
-                    <button
-                      type="button"
-                      onClick={() => setHistory(setHistoryClaimed(item.id, !item.claimedAt))}
-                      className="self-start py-1.5 text-xs text-indigo-700 underline hover:text-indigo-900"
-                      aria-label={item.claimedAt ? `取消 ${item.number} 的已領獎標記` : `標記 ${item.number} 已領獎`}
-                    >
-                      {item.claimedAt ? '取消已領' : '標記已領'}
-                    </button>
-                  )}
-                </div>
-                <div className="shrink-0 whitespace-nowrap flex items-center gap-1">
-                  {item.claimedAt && canMarkClaimed(item) ? (
-                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-green-100 text-green-800">
-                      {resultLabel(item.result)}・已領
-                    </span>
-                  ) : item.result.isMatch && item.result.period && isClaimExpired(item.result.period) ? (
-                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-gray-200 text-gray-700" title="已超過領獎期限">
-                      {resultLabel(item.result)}（已過期）
-                    </span>
-                  ) : item.result.isMatch ? (
-                    <span className={`px-3 py-1 rounded-full text-xs font-bold shadow-sm ${item.result.isPartial ? 'bg-orange-100 text-orange-800' : 'bg-red-100 text-red-700'}`}>
-                      {resultLabel(item.result)}
-                    </span>
-                  ) : (
-                    <span className="bg-gray-200 text-gray-700 px-3 py-1 rounded-full text-xs">{shortResultLabel(item.result)}</span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={(e) => deleteHistoryItem(item.id, e.currentTarget)}
-                    data-delete-history
-                    className="w-9 h-9 -mr-2 flex items-center justify-center rounded-full text-gray-500 hover:text-red-700 hover:bg-gray-100"
-                    aria-label={`刪除 ${item.number} 這筆紀錄`}
-                    title="刪除這筆紀錄"
-                  >
-                    ✕
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <BackupSection hasRecords={history.length > 0 || invoiceList.length > 0} onRestored={recheckAll} />
 
       {/* Live QR Scanner Modal */}
       <QrScannerModal

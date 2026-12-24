@@ -169,7 +169,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
     stopScanning();
     try {
       await revokeAccessToken();
-      setNotice('已中斷 Gmail 授權。找到的中獎發票仍保留在歷史紀錄。');
+      setNotice('已中斷 Gmail 授權。找到的中獎發票仍保留在「紀錄」。');
     } catch (error) {
       console.error('Failed to revoke Gmail access', error);
       setNotice('這個網站已登出 Gmail，但無法通知 Google 取消授權。要完全取消，請到 Google 帳戶的「第三方應用程式和服務」移除。');
@@ -412,7 +412,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         source: 'gmail' as const, invoiceDate: msg.invoiceDate,
       }] : [])));
       if (unsaved > 0) {
-        setNotice(`有 ${unsaved} 張中獎發票沒有存入歷史紀錄。中獎張數多得不尋常，可能是偽造的信件，請核對下方的寄件人。`);
+        setNotice(`有 ${unsaved} 張中獎發票沒有存入「紀錄」。中獎張數多得不尋常，可能是偽造的信件，請核對下方的寄件人。`);
       }
       currentScan.current = null;
       setIsScanning(false);
@@ -435,7 +435,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
   const rangeInfo = getScanRange(scanPeriods);
 
   return (
-    <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100 mt-6">
+    <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100">
       <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
         <h2 className="text-xl font-bold text-gray-800 flex items-center">
           <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-red-500"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>
@@ -457,7 +457,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
 
       {notConfigured && !needsConfig && (
         <p className="mb-4 text-sm text-gray-500 bg-gray-50 border border-gray-200 rounded-lg p-3">
-          此網站尚未開放 Gmail 對獎。你仍可使用上方的輸入號碼或掃描 QR Code 對獎。
+          此網站尚未開放 Gmail 對獎。你仍可在「對獎」輸入號碼或掃描 QR Code。
         </p>
       )}
 

@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import CheckSection from '../../components/CheckSection';
+import CheckAndRecords from './CheckAndRecords';
 import { checkAgainstPeriods, checkInvoice } from '../../utils/checkLogic';
 import { LIST, MAY_JUN } from './fixtures';
 
@@ -16,7 +16,7 @@ const waitForAutoSave = () => act(() => {
   vi.advanceTimersByTime(1100);
 });
 
-const renderSection = (selectedIndex = 0) => render(<CheckSection winningNumbersList={LIST} selectedIndex={selectedIndex} />);
+const renderSection = (selectedIndex = 0) => render(<CheckAndRecords winningNumbersList={LIST} selectedIndex={selectedIndex} />);
 
 /** 關閉「連續對獎」，改成一般模式（號碼留在輸入框、照常累加） */
 const useNormalMode = () => {
@@ -194,7 +194,9 @@ describe('歷史紀錄', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '清除全部' }));
     fireEvent.click(screen.getByRole('button', { name: '確定清除所有紀錄與掃描的發票？' }));
-    expect(screen.queryByText('歷史紀錄')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /這筆紀錄$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '清除全部' })).not.toBeInTheDocument();
+    expect(screen.getByText(/還沒有紀錄/)).toBeInTheDocument();
   });
 });
 
@@ -355,15 +357,18 @@ describe('尚未開獎的下一期', () => {
     expect(screen.getByText(/9–10 月的發票請等 11\/25 開獎後再對/)).toBeInTheDocument();
   });
 
-  test('開獎日已過但還沒更新獎號：提示按更新號碼', () => {
+  test('開獎日已過但還沒更新獎號：直接提供更新按鈕', () => {
     vi.setSystemTime(new Date(2026, 10, 26, 9, 0));
-    renderSection();
-    expect(screen.getByText('115年 09~10月 已於 11/25 開獎，請按下方「更新號碼」取得最新獎號。')).toBeInTheDocument();
+    const refresh = vi.fn();
+    render(<CheckAndRecords winningNumbersList={LIST} selectedIndex={0} onRefresh={refresh} />);
+    expect(screen.getByText(/115年 09~10月 已於 11\/25 開獎，但還沒有這期的獎號/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '更新號碼' }));
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('鍵盤刪除紀錄', () => {
-  test('焦點移到下一筆，刪完後回到輸入框', () => {
+  test('焦點移到下一筆，刪完後回到標題', () => {
     renderSection();
     ['123', '456'].forEach(typeNumber);
     const buttons = () => screen.getAllByRole('button', { name: /這筆紀錄$/ });
@@ -372,15 +377,15 @@ describe('鍵盤刪除紀錄', () => {
     expect(buttons()).toHaveLength(1);
     expect(buttons()[0]).toHaveFocus();
     fireEvent.click(buttons()[0]);
-    expect(screen.getByLabelText('發票號碼')).toHaveFocus();
+    expect(screen.getByRole('heading', { name: '歷史紀錄' })).toHaveFocus();
   });
 });
 
 describe('等待輸入完整號碼時切換期別', () => {
   test('仍比對原本對中的那一期，不會變成未中獎', () => {
-    const { rerender } = render(<CheckSection winningNumbersList={LIST} selectedIndex={0} />);
+    const { rerender } = render(<CheckAndRecords winningNumbersList={LIST} selectedIndex={0} />);
     typeNumber('835'); // 7–8 月期頭獎末 3 碼
-    rerender(<CheckSection winningNumbersList={LIST} selectedIndex={1} />);
+    rerender(<CheckAndRecords winningNumbersList={LIST} selectedIndex={1} />);
     typeNumber('54348835');
     const saved = JSON.parse(localStorage.getItem('invoice_history')!);
     expect(saved).toHaveLength(1);
@@ -409,7 +414,7 @@ describe('已過領獎期限', () => {
 
 describe('獎號載入中', () => {
   test('還沒有獎號時說明正在載入，輸入框與按鈕都停用', () => {
-    render(<CheckSection winningNumbersList={[]} selectedIndex={0} />);
+    render(<CheckAndRecords winningNumbersList={[]} selectedIndex={0} />);
     expect(screen.getByText(/正在載入中獎號碼/)).toHaveAttribute('role', 'status');
     expect(screen.getByLabelText('發票號碼')).toBeDisabled();
     expect(screen.getByRole('button', { name: /掃描 QR Code/ })).toBeDisabled();
@@ -528,5 +533,23 @@ describe('備份與還原', () => {
     await pick('{"hello":1}');
     expect(status()).toContain('這不是這個網站的備份檔，或檔案已損壞。');
     expect(JSON.parse(localStorage.getItem('invoice_history')!)).toHaveLength(1);
+  });
+});
+
+describe('很多紀錄', () => {
+  test('一次列出 50 筆，按「再顯示」看更多；只看中獎時重新計算', () => {
+    localStorage.setItem('invoice_history', JSON.stringify(Array.from({ length: 120 }, (_, i) => ({
+      id: `h${i}`, number: String(10000000 + i), timestamp: 1, source: 'manual',
+      result: { isMatch: i < 10, prizeType: i < 10 ? '六獎 (200)' : '未中獎', amount: 200, period: '115年 07~08月' },
+    }))));
+    renderSection();
+    const rows = () => screen.queryAllByRole('button', { name: /這筆紀錄$/ });
+    expect(rows()).toHaveLength(50);
+    fireEvent.click(screen.getByRole('button', { name: '再顯示 50 筆（共 120 筆）' }));
+    fireEvent.click(screen.getByRole('button', { name: '再顯示 20 筆（共 120 筆）' }));
+    expect(rows()).toHaveLength(120);
+    expect(screen.queryByRole('button', { name: /再顯示/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: '只看中獎' }));
+    expect(rows()).toHaveLength(10);
   });
 });

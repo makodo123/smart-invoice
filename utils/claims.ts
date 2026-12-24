@@ -20,6 +20,9 @@ export interface UnclaimedSummary {
   notStarted: boolean;
 }
 
+/** 距離期限的說明，例如「剩 14 天」 */
+export const daysLeftText = (days: number): string => (days <= 0 ? '今天截止' : days === 1 ? '明天截止' : `剩 ${days} 天`);
+
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
 /** 整理還沒領的中獎發票；沒有時回傳 null */

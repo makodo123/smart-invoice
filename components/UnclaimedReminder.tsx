@@ -1,12 +1,10 @@
 import React from 'react';
 import { HistoryItem } from '../types';
 import { claimReminderEvent } from '../utils/calendar';
-import { summarizeUnclaimed, URGENT_DAYS } from '../utils/claims';
+import { daysLeftText, summarizeUnclaimed, URGENT_DAYS } from '../utils/claims';
 import { formatShortDate } from '../utils/period';
 import { siteUrl } from '../utils/siteUrl';
 import CalendarLinks from './CalendarLinks';
-
-const daysLeftText = (days: number) => (days <= 0 ? '今天截止' : days === 1 ? '明天截止' : `剩 ${days} 天`);
 
 /** 歷史紀錄上方的提醒：還有幾張中獎發票沒領、最近的期限是哪天 */
 const UnclaimedReminder: React.FC<{ history: HistoryItem[] }> = ({ history }) => {

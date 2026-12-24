@@ -120,7 +120,7 @@ const CloudWin: React.FC<{ number: string; result: CheckResult }> = ({ number, r
         <p>・會員載具：請到店家印出中獎發票再去領獎。</p>
         <p>・開獎前已印出紙本的，不能領專屬獎。同時中一般獎項時，只能領其中一個。</p>
         {claim && <p>・領獎期間：{formatShortDate(claim.claimStart)} ～ {formatShortDate(claim.claimEnd)}</p>}
-        <p className="text-gray-600">已記錄在上方的歷史紀錄。</p>
+        <p className="text-gray-600">已記錄在「紀錄」。</p>
       </div>
     </div>
   );

@@ -101,7 +101,7 @@ describe('Gmail 掃描流程', () => {
     await scan();
     expect(getHistory()).toHaveLength(50);
     expect(getHistory().map(h => h.number)).toContain(WINNING);
-    expect(screen.getByRole('alert')).toHaveTextContent('有 351 張中獎發票沒有存入歷史紀錄');
+    expect(screen.getByRole('alert')).toHaveTextContent('有 351 張中獎發票沒有存入「紀錄」');
     expect(screen.getByText(/有 1 封信的發票太多，每封只讀前 100 張/)).toBeInTheDocument();
     expect(screen.getByText('共 401 筆，只列出前 300 筆。')).toBeInTheDocument();
     expect(screen.getAllByRole('row')).toHaveLength(301);
