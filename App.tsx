@@ -3,26 +3,23 @@ import WinningTable from './components/WinningTable';
 import CheckSection from './components/CheckSection';
 import CloudPrizeSection from './components/CloudPrizeSection';
 import HistorySection from './components/HistorySection';
+import InstallCard from './components/InstallCard';
 import RecordSummary from './components/RecordSummary';
 import TabBar from './components/TabBar';
 import UnsavedWarning from './components/UnsavedWarning';
 import GmailCheckSection from './components/GmailCheckSection';
 import { WinningNumbers } from './types';
 import { summarizeUnclaimed } from './utils/claims';
+import { isMobile, useInstallMode } from './utils/install';
+import { readLocal, removeLocal, writeLocal } from './utils/localStore';
 import { getClaimablePeriods } from './utils/period';
 import { useRecheck } from './utils/useRecheck';
 import { useRecords } from './utils/useRecords';
 import { useTab } from './utils/useTab';
 import { fetchLatestWinningNumbers, getCachedWinningNumbers, hasGeminiApiKey, CACHE_DURATION, FALLBACK_WINNING_NUMBERS, WinningNumbersSource } from './services/gemini';
 
-/** 是否從手機主畫面開啟（已加到主畫面就不必再提示） */
-const isStandalone = () => {
-  try {
-    return window.matchMedia?.('(display-mode: standalone)').matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
-  } catch {
-    return false;
-  }
-};
+/** 使用者按過「先不用」，之後只在頁尾保留連結 */
+const INSTALL_DISMISSED_KEY = 'install_card_dismissed';
 
 const formatFetchedAt = (ts: number) =>
   new Date(ts).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -35,7 +32,9 @@ const App: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [offlineNotice, setOfflineNotice] = useState<{ source: Exclude<WinningNumbersSource, 'live'>; fetchedAt: number | null } | null>(null);
-  const { tab, selectTab } = useTab();
+  const { tab, selectTab, scanRequest } = useTab();
+  const installMode = useInstallMode();
+  const [showInstallCard, setShowInstallCard] = useState(() => isMobile() && !readLocal(INSTALL_DISMISSED_KEY));
   const { history, invoices } = useRecords();
   const { notice: recheckNotice, recheck, dismiss: dismissRecheck } = useRecheck(winningNumbersList);
   const hasFetched = useRef(false);
@@ -109,6 +108,14 @@ const App: React.FC = () => {
   const selectPeriod = (index: number) => {
     pickedOlderPeriod.current = index > 0;
     setSelectedIndex(index);
+  };
+
+  const openInstallCard = () => {
+    removeLocal(INSTALL_DISMISSED_KEY);
+    setShowInstallCard(true);
+    selectTab('check');
+    // 等分頁切換並記好捲動位置後，再捲到卡片
+    setTimeout(() => document.getElementById('install-card')?.scrollIntoView({ block: 'center' }), 50);
   };
 
   // 已過領獎期限的期別不列出；完整清單仍傳給對獎區塊，掃描到舊發票時才能說明已過期
@@ -208,10 +215,21 @@ const App: React.FC = () => {
 
         {/* 切換分頁時只隱藏、不移除：輸入到一半的號碼、進行中的 Gmail 掃描都會保留 */}
         <div hidden={tab !== 'check'}>
-          <CheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} onRefresh={() => loadData(true)} />
+          <CheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} onRefresh={() => loadData(true)} scanRequest={scanRequest} />
           <UnsavedWarning />
           <RecordSummary history={history} onOpen={() => selectTab('records')} />
           <CloudPrizeSection winningNumbersList={winningNumbersList} />
+          {installMode !== 'installed' && showInstallCard && (
+            <InstallCard
+              mode={installMode}
+              hasRecords={history.length > 0}
+              onOpenRecords={() => selectTab('records')}
+              onDismiss={() => {
+                writeLocal(INSTALL_DISMISSED_KEY, 'true');
+                setShowInstallCard(false);
+              }}
+            />
+          )}
         </div>
 
         <div hidden={tab !== 'numbers'}>
@@ -236,10 +254,9 @@ const App: React.FC = () => {
         <footer className="text-center mt-12 text-gray-500 text-sm">
           <p>資料來源：財政部電子發票整合服務平台</p>
           <p className="mt-1 text-xs">中獎與否請以財政部公告為準</p>
-          {isStandalone() ? (
-            <p className="mt-3 text-xs text-gray-500">沒有網路時也能用上次下載的獎號對獎。</p>
-          ) : (
-            <p className="mt-3 text-xs text-gray-500">小提醒：在手機瀏覽器的選單選「加到主畫面」，下次對獎一點就能開；沒有網路時也能用上次下載的獎號對獎。</p>
+          <p className="mt-3 text-xs">沒有網路時也能用上次下載的獎號對獎。</p>
+          {installMode !== 'installed' && !(showInstallCard && tab === 'check') && (
+            <button type="button" onClick={openInstallCard} className="mt-1 py-1.5 text-xs text-indigo-700 underline">安裝到手機桌面</button>
           )}
           {hasGeminiApiKey() && <p className="mt-1 text-xs">圖片辨識技術由 Google Gemini 提供</p>}
         </footer>

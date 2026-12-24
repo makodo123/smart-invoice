@@ -164,6 +164,77 @@ describe('主要分頁', () => {
   });
 });
 
+describe('安裝到手機桌面', () => {
+  const useBrowser = (userAgent: string) => vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent);
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) Version/26.1 Mobile/15E148 Safari/604.1';
+  const start = async () => { await act(async () => { render(<App />); }); };
+  afterEach(() => vi.restoreAllMocks());
+  const card = () => screen.queryByRole('region', { name: '安裝到手機桌面' });
+  const footerLink = () => screen.queryByRole('button', { name: '安裝到手機桌面' });
+
+  test('iPhone：顯示步驟；按「先不用」後只在頁尾保留連結，可以再打開', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    useBrowser(IPHONE);
+    await start();
+    expect(footerLink()).not.toBeInTheDocument();
+    fireEvent.click(within(card()!).getByRole('button', { name: '看安裝步驟' }));
+    expect(card()).toHaveTextContent(/分享.*加入主畫面.*以網頁 App 開啟/);
+    expect(card()).not.toHaveTextContent('紀錄是分開的'); // 還沒有紀錄，不必提醒
+    fireEvent.click(within(card()!).getByRole('button', { name: '先不用' }));
+    expect(card()).not.toBeInTheDocument();
+    cleanup();
+
+    await start();
+    expect(card()).not.toBeInTheDocument();
+    openTab(/紀錄/);
+    fireEvent.click(footerLink()!);
+    await waitFor(() => expect(card()).toBeInTheDocument());
+    expect(heading('快速對獎')).toBeInTheDocument();
+  });
+
+  test('iPhone 已有紀錄：提醒桌面版的紀錄是分開的，先備份', async () => {
+    localStorage.setItem('invoice_history', JSON.stringify([{ id: 'a', number: '123', timestamp: 1, result: { isMatch: false, prizeType: '未中獎' } }]));
+    useBrowser(IPHONE);
+    await start();
+    fireEvent.click(within(card()!).getByRole('button', { name: '看安裝步驟' }));
+    expect(card()).toHaveTextContent('iPhone 桌面版和 Safari 的紀錄是分開的');
+    fireEvent.click(within(card()!).getByRole('button', { name: '紀錄' }));
+    expect(heading('歷史紀錄')).toBeInTheDocument();
+  });
+
+  test('在 LINE 裡：提供改用瀏覽器開啟的連結', async () => {
+    useBrowser(`${IPHONE} Line/15.20.0`);
+    await start();
+    expect(card()).toHaveTextContent('LINE 裡面不能安裝，也不能登入 Gmail');
+    expect(within(card()!).getByRole('link', { name: '用瀏覽器開啟' }).getAttribute('href')).toMatch(/\?openExternalBrowser=1$/);
+  });
+
+  test('電腦：不主動顯示，只在頁尾提供連結', async () => {
+    await start();
+    expect(card()).not.toBeInTheDocument();
+    expect(footerLink()).toBeInTheDocument();
+  });
+});
+
+describe('桌面圖示的捷徑', () => {
+  const scanner = () => screen.queryByRole('dialog', { name: /掃描電子發票/ });
+
+  test('「掃描」：獎號載入後直接打開掃描視窗，並清掉網址，重新整理不會再打開', async () => {
+    window.history.replaceState(null, '', '/#scan');
+    await act(async () => { render(<App />); });
+    expect(scanner()).toBeInTheDocument();
+    expect(window.location.hash).toBe('');
+  });
+
+  test('網站開著時按「掃描」：從其他分頁切到對獎並打開掃描視窗', async () => {
+    await act(async () => { render(<App />); });
+    openTab(/紀錄/);
+    expect(scanner()).not.toBeInTheDocument();
+    await act(async () => { window.location.hash = '#scan'; await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(scanner()).toBeInTheDocument();
+  });
+});
+
 describe('畫面發生未預期的錯誤', () => {
   test('顯示說明與重新整理按鈕，不是整頁空白', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});

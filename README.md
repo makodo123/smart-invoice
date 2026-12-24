@@ -2,7 +2,11 @@
 
 > 輸入號碼、掃描電子發票 QR Code，或授權讀取 Gmail 的電子發票通知信，自動和財政部開獎號碼比對。支援一般獎項與雲端發票專屬獎，並提醒開獎與領獎期限。
 
-網站：<https://makodo123.github.io/smart-invoice/>（免安裝、免註冊，手機可加到主畫面）
+網站：<https://makodo123.github.io/smart-invoice/>（免註冊，可以安裝到手機桌面）
+
+| 對獎 | 獎號 | 紀錄 |
+|:---:|:---:|:---:|
+| <img src="public/screenshot-check.png" width="240" alt="對獎分頁：輸入末 3 碼或掃描 QR Code"> | <img src="public/screenshot-numbers.png" width="240" alt="獎號分頁：各獎項號碼與領獎期間"> | <img src="public/screenshot-records.png" width="240" alt="紀錄分頁：歷史紀錄與領獎提醒"> |
 
 ---
 
@@ -52,9 +56,12 @@
 - 對獎時還沒開獎的發票，開獎後再開啟網站會自動重新對獎，在任何分頁都看得到結果。
 - 最多保留 300 筆，超過時先刪最舊的未中獎紀錄；可只看中獎、刪除單筆，並把掃描過的發票匯出成 CSV。
 
-### 離線使用
+### 安裝到手機桌面與離線使用
 
-- 加到主畫面後，沒有網路也能開啟，用上次下載的獎號輸入號碼或掃描 QR Code 對獎（Gmail、雲端發票專屬獎與 AI 辨識需要網路）。
+- 「對獎」下方有安裝引導：Android 的 Chrome 等瀏覽器可以一鍵安裝，iPhone 顯示加入主畫面的步驟；從 LINE、Facebook 等內建瀏覽器打開時，引導改用一般瀏覽器。
+- Android 長按桌面圖示，可以直接選「掃描」、「獎號」或「紀錄」。
+- iPhone 桌面版和 Safari 的資料是分開的，已有紀錄時請先下載備份檔，安裝後再還原。
+- 沒有網路也能開啟，用上次下載的獎號輸入號碼或掃描 QR Code 對獎（Gmail、雲端發票專屬獎與 AI 辨識需要網路）。
 
 ### 使用限制
 
@@ -169,6 +176,7 @@ npm test
 | `tests/pdfInvoices.test.ts` | PDF 附件，包含有密碼的帳單與惡意 PDF |
 | `tests/gmailLogin.test.ts` | Google 登入的各種失敗情況、忙碌時重試、中斷連線（使用模擬的 Google） |
 | `tests/csp.test.ts` | 內容安全政策 |
+| `tests/install.test.ts` | 安裝到手機桌面的方式判斷，manifest 的圖示、捷徑與截圖 |
 | `tests/ui/` | 模擬使用者操作畫面，固定今天的日期，結果不會隨時間改變 |
 
 `tests/checkLogic.test.ts` 以 6 期財政部真實開獎號碼（`tests/fixtures/` 的固定快照）測試對獎邏輯，將 `checkInvoice` 的結果與依官方給獎規則獨立實作的比對函式核對，共 24,132 組：

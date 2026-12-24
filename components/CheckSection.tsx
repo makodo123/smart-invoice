@@ -19,6 +19,8 @@ interface Props {
   selectedIndex: number;
   /** 重新下載獎號 */
   onRefresh?: () => void;
+  /** 大於 0 時打開掃描視窗；每次從桌面圖示的捷徑開啟就會增加 */
+  scanRequest?: number;
 }
 
 type Notice = { tone: 'info' | 'warn' | 'error'; text: string };
@@ -43,7 +45,7 @@ const readQuickMode = () => readLocal(QUICK_MODE_KEY) !== 'false';
 const isExpiredMatch = (result: CheckResult | null): boolean =>
   Boolean(result?.isMatch && result.period && isClaimExpired(result.period));
 
-const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRefresh }) => {
+const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRefresh, scanRequest = 0 }) => {
   const [inputNum, setInputNum] = useState('');
   // 目前畫面上的對獎結果屬於哪個號碼（連續對獎時，輸入下一張的途中仍顯示上一張的結果）
   const [checkedNumber, setCheckedNumber] = useState('');
@@ -68,6 +70,11 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   const upcomingStatus = upcoming ? drawStatus(upcoming.drawDate) : null;
   // 開獎當天號碼通常下午才公布，當天仍提醒該期發票要等開獎
   const upcomingNotDrawn = upcomingStatus === 'upcoming' || upcomingStatus === 'today';
+
+  // 從桌面圖示的「掃描」捷徑開啟：獎號準備好就打開掃描視窗
+  useEffect(() => {
+    if (scanRequest > 0 && isReady) setIsScannerOpen(true);
+  }, [scanRequest, isReady]);
 
   // 獎號更新或切換期別時重新對獎
   useEffect(() => {

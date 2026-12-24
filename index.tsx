@@ -3,7 +3,10 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import ErrorBoundary from './components/ErrorBoundary';
 import FramedNotice from './components/FramedNotice';
+import { listenForInstall } from './utils/install';
 import './index.css';
+
+listenForInstall();
 
 // 字型由程式載入，連不到 Google Fonts 時不會擋住畫面（先用系統字型顯示）
 const fontLink = document.createElement('link');
