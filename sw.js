@@ -5,7 +5,7 @@
  * - 獎號資料（invoice.xml）、Gmail、Gemini 等請求不經過這裡，離線時由程式改用 localStorage 的獎號。
  * 修改這個檔案時請更新 VERSION，瀏覽器才會換上新的 Service Worker。
  */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL_CACHE = `shell-${VERSION}`;
 const ASSET_CACHE = `assets-${VERSION}`;
 const MAX_ASSETS = 60;
