@@ -5,9 +5,12 @@
  * - 獎號資料（invoice.xml）、Gmail、Gemini 等請求不經過這裡，離線時由程式改用 localStorage 的獎號。
  * 修改這個檔案時請更新 VERSION，瀏覽器才會換上新的 Service Worker。
  */
-const VERSION = 'v5';
-const SHELL_CACHE = `shell-${VERSION}`;
-const ASSET_CACHE = `assets-${VERSION}`;
+const VERSION = 'v6';
+const CACHE_PREFIX = 'smart-invoice-';
+const SHELL_CACHE = `${CACHE_PREFIX}shell-${VERSION}`;
+const ASSET_CACHE = `${CACHE_PREFIX}assets-${VERSION}`;
+/** v5 以前的快取名稱沒有網站名稱 */
+const OLD_CACHE = /^(?:shell|assets)-v[1-5]$/;
 const MAX_ASSETS = 60;
 const NAVIGATION_TIMEOUT_MS = 4000;
 
@@ -49,7 +52,9 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keep = [SHELL_CACHE, ASSET_CACHE];
-    await Promise.all((await caches.keys()).filter((key) => !keep.includes(key)).map((key) => caches.delete(key)));
+    // 同一個 github.io 網域的其他網站共用快取空間，只清理自己的舊版本
+    const outdated = (await caches.keys()).filter((key) => !keep.includes(key) && (key.startsWith(CACHE_PREFIX) || OLD_CACHE.test(key)));
+    await Promise.all(outdated.map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
 });
