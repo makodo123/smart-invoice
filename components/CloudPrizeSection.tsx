@@ -70,9 +70,12 @@ const CloudPrizeSection: React.FC<{ winningNumbersList: WinningNumbers[] }> = ({
 
   return (
     <section className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100 mt-6">
-      <h2 className="text-xl font-bold text-gray-800 mb-2">雲端發票專屬獎</h2>
-      <p className="text-xs text-gray-500 mb-3">
-        存在手機條碼、會員等載具的雲端發票，除了一般獎項還能對專屬獎：百萬元、兩千元、八百元、五百元。英文字軌和 8 碼要完全相同。
+      <h2 className="text-xl font-bold text-gray-800 mb-2 flex items-center">
+        <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-indigo-600"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>
+        雲端發票專屬獎
+      </h2>
+      <p className="text-sm text-gray-600 mb-3">
+        存在手機條碼、會員等載具的雲端發票，另外還能中百萬元、兩千元、八百元、五百元獎。英文字軌和 8 碼都要相同。
       </p>
       <form onSubmit={handleSubmit} className="flex gap-2">
         <input
@@ -99,9 +102,9 @@ const CloudPrizeSection: React.FC<{ winningNumbersList: WinningNumbers[] }> = ({
           <p className={`mt-3 text-sm rounded-lg px-3 py-2 ${outcome.kind === 'error' ? 'text-amber-800 bg-amber-50' : 'text-gray-700 bg-gray-50'}`}>{outcome.text}</p>
         )}
       </div>
-      <p className="mt-3 text-xs text-gray-500">
+      <p className="mt-3 text-sm text-gray-600">
         掃描紙本 QR Code 的發票已經印出，不能領專屬獎。中獎清單來自
-        <a href={OFFICIAL_LIST_URL} target="_blank" rel="noreferrer" className="text-indigo-600 underline mx-0.5">財政部網站</a>。
+        <a href={OFFICIAL_LIST_URL} target="_blank" rel="noreferrer" className="inline-block py-1.5 text-indigo-600 underline mx-0.5">財政部網站</a>。
       </p>
     </section>
   );

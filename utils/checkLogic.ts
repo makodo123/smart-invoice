@@ -169,7 +169,7 @@ export const needsFullNumber = (result: CheckResult | null): boolean =>
 export const resultLabel = (res: CheckResult): string => {
   if (res.periodUnknown) return res.awaitingDraw ? `屬於 ${res.awaitingDraw.period}，${res.awaitingDraw.drawDate} 開獎` : '期別不明';
   if (!res.isMatch) return '未中獎';
-  if (res.isPartial) return '核對全碼';
+  if (res.isPartial) return '請輸入 8 碼確認';
   const name = res.prizeType.split(' ')[0];
   return res.mayBeHigher ? `至少${name}` : name;
 };

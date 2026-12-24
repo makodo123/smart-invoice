@@ -539,32 +539,6 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
 
       {!notConfigured && (
       <>
-      <details className="mb-4 rounded-xl border border-gray-200 bg-gray-50 p-3">
-        <summary className="text-xs font-bold text-gray-600 cursor-pointer select-none">進階搜尋設定（標籤、自訂搜尋條件）</summary>
-        <label htmlFor="gmail-label" className="block text-xs font-bold text-gray-700 mb-1">Gmail 標籤（可選）</label>
-        <input
-          id="gmail-label"
-          type="text"
-          value={labelFilter}
-          onChange={(event) => setLabelFilter(event.target.value)}
-          placeholder="例如：電子發票"
-          className="w-full bg-white p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-100 focus:border-red-400 outline-none"
-        />
-        <p className="mt-1 text-xs text-gray-500">填入後只掃描具有此標籤的信件；可與下方搜尋條件同時使用。</p>
-
-        <label htmlFor="gmail-query" className="block text-xs font-bold text-gray-700 mt-3 mb-1">Gmail 搜尋條件（可選）</label>
-        <input
-          id="gmail-query"
-          type="text"
-          value={queryOverride}
-          onChange={(event) => setQueryOverride(event.target.value)}
-          placeholder="預設：依期別搜尋含「發票／invoice」的信件"
-          className="w-full bg-white p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-100 focus:border-red-400 outline-none"
-        />
-      </details>
-      <p className="-mt-2 mb-1 text-xs text-gray-500">只在你按下掃描後讀取最多 {MAX_SCAN_MESSAGES} 封符合條件的信件；內容只在你的瀏覽器中處理，不會傳送到其他伺服器。</p>
-      <p className="mb-3 text-xs text-gray-500">會比對特別獎到六獎，以及雲端發票專屬獎（會依字軌下載中獎清單，通常 1～5 MB）。存在手機條碼載具的雲端發票中獎時，財政部會主動通知，也可以設定自動匯款，不一定要自己去領。</p>
-
       {!online && (
         <p className="mb-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3" role="status">
           目前離線，Gmail 對獎需要網路。輸入號碼和掃描 QR Code 仍可使用。
@@ -583,15 +557,15 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
          </button>
       ) : (
          <div>
-            <div className="mb-3 flex items-center justify-between gap-3 text-xs text-gray-500">
-              <span>已授權唯讀讀取 Gmail。授權只在這次開啟網頁時有效，約 1 小時後需重新連結。</span>
-              <button onClick={handleDisconnect} className="shrink-0 text-red-600 hover:text-red-700 underline">中斷連線</button>
+            <div className="mb-3 flex items-center justify-between gap-3 text-sm text-gray-600">
+              <span>已連結 Gmail（只能讀取），約 1 小時後要重新連結。</span>
+              <button onClick={handleDisconnect} className="shrink-0 py-1.5 text-gray-600 hover:text-red-700 underline">中斷連線</button>
             </div>
             {!isScanning && (
                <button
                   onClick={startScanning}
                   disabled={!online}
-                  className="w-full bg-red-600 text-white hover:bg-red-700 font-bold py-3.5 px-4 rounded-xl transition-all shadow-md active:scale-[0.99] flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full bg-indigo-600 text-white hover:bg-indigo-700 font-bold py-3.5 px-4 rounded-xl transition-all shadow-md active:scale-[0.99] flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed"
                >
                   <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16l5 5"/><path d="M21 21v-5h-5"/></svg>
                   掃描 Gmail 發票
@@ -600,7 +574,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
 
             {isScanning && (
                 <div className="text-center py-6 bg-gray-50 rounded-xl border border-gray-100">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-red-600 mx-auto mb-3"></div>
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
                     <p className="text-sm text-gray-600 font-medium" role="status">{scanProgress}</p>
                     <button type="button" onClick={stopScanning} className="mt-3 px-4 py-2 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-100">
                       停止掃描
@@ -609,12 +583,10 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
             )}
             
             {!isScanning && rangeInfo && (
-                <div className="mt-2 text-center text-xs text-gray-500">
-                    搜尋 {rangeInfo.label} 收到的信件（期別結束後多收 {SCAN_GRACE_DAYS} 天，避免漏掉月底開立、隔天才寄到的發票）；信中有發票日期時依發票日期對獎，否則依收信日期判斷期別
-                </div>
+                <p className="mt-2 text-center text-sm text-gray-600">搜尋 {rangeInfo.label} 收到的信件</p>
             )}
             {!isScanning && scanProgress && (
-                <p className="mt-2 text-center text-xs text-gray-500" role="status">{scanProgress}</p>
+                <p className="mt-2 text-center text-sm font-medium text-gray-700" role="status">{scanProgress}</p>
             )}
          </div>
       )}
@@ -626,10 +598,9 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       {results.length > 0 && (
          <div className="mt-6 space-y-3 animate-fade-in">
             <h3 className="font-bold text-gray-700 flex items-center">
-                <span className="bg-red-500 w-2 h-5 rounded-full mr-2"></span>
-                中獎結果 ({results.length})
+                                中獎結果 ({results.length})
             </h3>
-            <p className="text-xs text-gray-500">信件可能是偽造的，領獎前請核對寄件人，並確認這張發票真的是你的。</p>
+            <p className="text-sm text-gray-600">信件可能是偽造的，領獎前請核對寄件人，並確認這張發票真的是你的。</p>
             {results.length > MAX_LISTED && <p className="text-xs text-gray-500">只列出前 {MAX_LISTED} 張。</p>}
             {results.slice(0, MAX_LISTED).map((item, idx) => (
                 <div key={idx} className="bg-gradient-to-r from-yellow-50 to-orange-50 border border-orange-200 p-4 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center shadow-sm gap-3">
@@ -638,24 +609,19 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                            <span className="text-xs bg-gray-200 text-gray-600 px-2 py-0.5 rounded-md font-medium">
                              {formatDate(item.msg.internalDate)}
                            </span>
-                           {item.msg.fullNumber && item.msg.fullNumber !== item.msg.parsedNumber ? (
-                               <span className="text-xs text-gray-500 font-mono border border-gray-200 px-1 rounded">
-                                   含字軌
-                               </span>
-                           ) : null}
                         </div>
                         <div className="font-bold text-gray-800 text-xl font-mono tracking-wider flex items-center">
                            {item.msg.fullNumber || item.msg.parsedNumber}
                         </div>
-                        <div className="text-xs text-gray-500 truncate max-w-full sm:max-w-[250px] mt-1">{item.msg.subject}</div>
-                        {item.msg.from && <div className="text-xs text-gray-500 break-all mt-1">寄件人：{item.msg.from}</div>}
-                        {item.check.period && <div className="text-xs text-gray-500 mt-1">對獎期別：{item.check.period}{item.msg.invoiceDate ? `（發票日期 ${item.msg.invoiceDate}）` : ''}</div>}
-                        {(item.check.isPartial || isCloudPrize(item.check.prizeType) || item.check.description?.includes('交界')) && <div className="text-xs text-orange-800 mt-1">{item.check.description}</div>}
+                        <div className="text-sm text-gray-600 truncate max-w-full mt-1">{item.msg.subject}</div>
+                        {item.msg.from && <div className="text-sm text-gray-600 break-all">寄件人：{item.msg.from}</div>}
+                        {item.check.period && <div className="text-sm text-gray-600">對獎期別：{item.check.period}{item.msg.invoiceDate ? `（發票日期 ${item.msg.invoiceDate}）` : ''}</div>}
+                        {(item.check.isPartial || isCloudPrize(item.check.prizeType) || item.check.description?.includes('交界')) && <div className="text-sm text-orange-800 mt-1">{item.check.description}</div>}
                     </div>
                     <div className="text-right flex flex-row sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto mt-2 sm:mt-0 border-t sm:border-0 pt-2 sm:pt-0 border-orange-200">
                         {item.check.period && isClaimExpired(item.check.period) ? (
                           <>
-                            <span className="bg-gray-200 text-gray-700 text-xs px-2 py-1 rounded-lg font-bold mb-0 sm:mb-1">
+                            <span className="whitespace-nowrap bg-gray-200 text-gray-700 text-xs px-2 py-1 rounded-lg font-bold mb-0 sm:mb-1">
                               {item.check.prizeType}・已過領獎期限
                             </span>
                             <div className="text-sm text-gray-500 line-through ml-auto sm:ml-0">
@@ -664,7 +630,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                           </>
                         ) : (
                           <>
-                            <span className="bg-red-600 text-white text-xs px-2 py-1 rounded-lg font-bold shadow-sm mb-0 sm:mb-1">
+                            <span className="whitespace-nowrap bg-red-600 text-white text-xs px-2 py-1 rounded-lg font-bold shadow-sm mb-0 sm:mb-1">
                                 {item.check.isPartial ? '疑似中獎，請核對' : item.check.prizeType}
                             </span>
                             {!item.check.isPartial && (
@@ -683,13 +649,11 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
       {/* Full Scanned Log */}
       {scannedLog.length > 0 && (
         <div className="mt-8 animate-fade-in">
-            <h3 className="font-bold text-gray-700 mb-3 flex items-center">
-                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-gray-500"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-                本次掃描明細（收信日期：{scannedRange}，含期別結束後 {SCAN_GRACE_DAYS} 天寄到的信）
-            </h3>
+            <h3 className="font-bold text-gray-700">本次掃描明細</h3>
+            <p className="text-sm text-gray-600 mb-3">收信日期 {scannedRange}</p>
             {scannedLog.length > MAX_LISTED && <p className="text-xs text-gray-500 mb-2">共 {scannedLog.length} 筆，只列出前 {MAX_LISTED} 筆。</p>}
             <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden shadow-sm">
-                <div className="max-h-64 overflow-y-auto custom-scrollbar">
+                <div className="max-h-96 overflow-y-auto custom-scrollbar">
                     <table className="min-w-full text-sm text-left">
                         <thead className="bg-gray-100 text-gray-600 font-medium sticky top-0 z-10">
                             <tr>
@@ -738,6 +702,39 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         </div>
       )}
 
+      {!notConfigured && (
+        <div className="mt-6 pt-4 border-t border-gray-100 space-y-3 text-sm text-gray-600">
+          <ul className="space-y-1.5 list-disc pl-5">
+            <li>只在你按下按鈕後讀取，最多 {MAX_SCAN_MESSAGES} 封；內容只在你的瀏覽器中處理，不會傳到其他伺服器。</li>
+            <li>一般獎項和雲端發票專屬獎都會比對，通常會下載 1～5 MB 的中獎清單。</li>
+            <li>信中有發票日期時依日期判斷期別；期別結束後多找 {SCAN_GRACE_DAYS} 天，避免漏掉隔天才寄到的。</li>
+            <li>存在手機條碼的雲端發票中獎時，財政部會主動通知，也可以設定自動匯款，不一定要自己去領。</li>
+          </ul>
+          <details className="rounded-xl border border-gray-200 bg-gray-50 p-3">
+            <summary className="py-1.5 text-sm font-bold text-gray-600 cursor-pointer select-none">進階搜尋設定（標籤、自訂搜尋條件）</summary>
+            <label htmlFor="gmail-label" className="block text-sm font-bold text-gray-700 mt-2 mb-1">Gmail 標籤（可選）</label>
+            <input
+              id="gmail-label"
+              type="text"
+              value={labelFilter}
+              onChange={(event) => setLabelFilter(event.target.value)}
+              placeholder="例如：電子發票"
+              className="w-full bg-white p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none"
+            />
+            <p className="mt-1 text-sm text-gray-600">填入後只掃描具有此標籤的信件；可與下方搜尋條件同時使用。</p>
+
+            <label htmlFor="gmail-query" className="block text-sm font-bold text-gray-700 mt-3 mb-1">Gmail 搜尋條件（可選）</label>
+            <input
+              id="gmail-query"
+              type="text"
+              value={queryOverride}
+              onChange={(event) => setQueryOverride(event.target.value)}
+              placeholder="預設：依期別搜尋含「發票／invoice」的信件"
+              className="w-full bg-white p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none"
+            />
+          </details>
+        </div>
+      )}
     </div>
   );
 };

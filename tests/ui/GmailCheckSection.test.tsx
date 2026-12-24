@@ -37,7 +37,11 @@ describe('Gmail 對獎畫面', () => {
     expect(screen.getByRole('heading', { name: 'Gmail 自動對獎' })).toBeInTheDocument();
     expect(screen.queryByText(/兌獎/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '連結 Gmail 並自動對獎' })).toBeEnabled();
-    expect(screen.getByText(/雲端發票專屬獎.*財政部會主動通知/)).toBeInTheDocument();
+    expect(screen.getByText(/一般獎項和雲端發票專屬獎都會比對/)).toBeInTheDocument();
+    expect(screen.getByText(/財政部會主動通知/)).toBeInTheDocument();
+    // 主要按鈕排在說明和進階設定前面
+    const button = screen.getByRole('button', { name: '連結 Gmail 並自動對獎' });
+    expect(button.compareDocumentPosition(screen.getByText(/進階搜尋設定/)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   test('正式版已內建 Client ID：不顯示開發者設定', async () => {

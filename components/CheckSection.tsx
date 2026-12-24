@@ -66,6 +66,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   const isReady = winningNumbersList.length > 0;
   const result = pickBestResult(results);
   const otherResults = results.filter(item => item !== result);
+  /** 連續對獎輸入的號碼沒中：只顯示一行結果，不用大卡片 */
+  const isPlainMiss = Boolean(quickMode && !scannedData && result && !result.isMatch && !result.periodUnknown);
   const upcoming = isReady ? nextPeriodAfter(winningNumbersList[0].period) : null;
   const upcomingStatus = upcoming ? drawStatus(upcoming.drawDate) : null;
   // 開獎當天號碼通常下午才公布，當天仍提醒該期發票要等開獎
@@ -169,7 +171,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
     }
   };
 
-  /** 手邊沒有發票可核對：末 3 碼那筆紀錄保留（至少六獎／核對全碼），繼續下一張 */
+  /** 手邊沒有發票可核對：末 3 碼那筆紀錄保留（至少六獎／請輸入 8 碼確認），繼續下一張 */
   const skipPendingWin = () => {
     setPendingWin(null);
     setInputNum('');
@@ -349,38 +351,32 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
 
   return (
     <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100">
-      <h2 className="text-xl font-bold text-gray-800 mb-2 flex items-center">
+      <h2 className="text-xl font-bold text-gray-800 mb-3 flex items-center">
         <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-indigo-600"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
         快速對獎
       </h2>
-      {comparePeriods.length > 0 && (
-        <p className="text-xs text-gray-500 mb-4">
-          輸入號碼會{comparePeriods.length > 1 ? '同時' : ''}比對 {comparePeriods.map(item => (isClaimExpired(item.period) ? `${item.period}（已過領獎期限）` : item.period)).join(' 和 ')}。{getClaimablePeriods(winningNumbersList).length > 1 ? '可在「獎號」切換期別；' : ''}掃描發票會自動選對期別。
-        </p>
-      )}
       {!isReady && (
         <p className="text-sm text-gray-500 bg-gray-50 rounded-lg px-3 py-2 mb-4 flex items-center gap-2" role="status">
           <span className="inline-block w-4 h-4 border-2 border-gray-300 border-t-indigo-500 rounded-full animate-spin" aria-hidden="true" />
           正在載入中獎號碼，載入完成就能對獎…
         </p>
       )}
-      {upcoming && (
-        <div className="text-xs text-indigo-700 bg-indigo-50 rounded-lg px-3 py-2 mb-4">
-          {upcomingStatus === 'upcoming' && `下一期 ${upcoming.period} 將於 ${formatMonthDay(upcoming.drawDate)} 開獎。`}
-          {upcomingStatus === 'today' && `今天（${formatMonthDay(upcoming.drawDate)}）是 ${upcoming.period} 開獎日，號碼通常下午公布；公布後幾小時內，重新開啟網站就會看到新號碼。`}
-          {upcomingStatus === 'drawn' && (
+      {upcoming && (upcomingStatus === 'today' || upcomingStatus === 'drawn') && (
+        <p className="text-sm text-indigo-700 bg-indigo-50 rounded-lg px-3 py-2 mb-4">
+          {upcomingStatus === 'today' ? (
+            `今天（${formatMonthDay(upcoming.drawDate)}）是 ${upcoming.period} 開獎日，號碼通常下午公布；公布後幾小時內，重新開啟網站就會看到新號碼，${upcoming.monthsLabel}的發票到時再對。`
+          ) : (
             <>
               {upcoming.period} 已於 {formatMonthDay(upcoming.drawDate)} 開獎，但還沒有這期的獎號。
-              {onRefresh && <button type="button" onClick={onRefresh} className="ml-1 py-1 underline font-bold hover:opacity-80">更新號碼</button>}
+              {onRefresh && <button type="button" onClick={onRefresh} className="ml-1 py-1.5 underline font-bold hover:opacity-80">更新號碼</button>}
             </>
           )}
-          {upcomingStatus === 'upcoming' && <CalendarLinks event={drawDayEvent(upcoming.drawDate, siteUrl())} label="每期開獎提醒我" />}
-        </div>
+        </p>
       )}
 
-      {/* Input Area */}
-      <div className="flex flex-col md:flex-row gap-3 mb-3">
-        <form onSubmit={handleManualSubmit} className="relative flex-grow">
+      {/* 手機：輸入框、結果、掃描按鈕由上到下；較寬的畫面輸入框和按鈕並排，結果在下一列 */}
+      <div className="flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_auto] gap-3 mb-4">
+        <form onSubmit={handleManualSubmit} className="relative">
           <input
             ref={inputRef}
             type="text"
@@ -413,7 +409,26 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
           </div>
         </form>
 
-        <div className="flex gap-2">
+        {/* 連續對獎的結果與提示。朗讀區域一直存在，內容變動時報讀軟體才會唸；沒有內容時抵消多出來的間距 */}
+        <div aria-live="polite" className="empty:-mb-3 md:col-span-2 md:row-start-2">
+        {quickMode && pendingWin ? (
+          <div className="p-3 rounded-lg border-2 border-amber-300 bg-amber-50 text-amber-900 text-base flex items-center justify-between gap-3">
+            <span>
+              末 3 碼 <span className="font-mono font-bold">{pendingWin.number}</span> 對中了！請輸入這張發票的<span className="font-bold">完整 8 碼</span>確認獎項。
+            </span>
+            <button type="button" onClick={skipPendingWin} className="shrink-0 py-1.5 underline font-medium">先略過</button>
+          </div>
+        ) : quickMode && result && checkedNumber ? (
+          <p
+            className={`px-3 py-2.5 rounded-lg text-base ${result.isMatch && !isExpiredMatch(result) ? 'bg-red-50 text-red-700 font-bold' : 'bg-gray-50 text-gray-600'}`}
+          >
+            {checkedNumber.length === 3 ? '末 3 碼' : '號碼'} <span className="font-mono font-bold">{checkedNumber}</span>：
+            {isExpiredMatch(result) ? `只和已過領獎期限的 ${result.period} 相同` : resultLabel(result)}・已記錄
+          </p>
+        ) : null}
+        </div>
+
+        <div className="flex gap-2 md:col-start-2 md:row-start-1">
           {/* Main QR Scanner Button */}
           <button
             onClick={() => setIsScannerOpen(true)}
@@ -452,63 +467,6 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
         </div>
       </div>
 
-      {/* 連續對獎：結果與提示緊接在輸入框下方，手機鍵盤開著也看得到。朗讀區域一直存在，內容變動時報讀軟體才會唸 */}
-      <div aria-live="polite">
-      {quickMode && pendingWin ? (
-        <div className="mb-3 p-3 rounded-lg border-2 border-amber-300 bg-amber-50 text-amber-900 text-sm flex items-center justify-between gap-3">
-          <span>
-            末 3 碼 <span className="font-mono font-bold">{pendingWin.number}</span> 對中了！請輸入這張發票的<span className="font-bold">完整 8 碼</span>確認獎項。
-          </span>
-          <button type="button" onClick={skipPendingWin} className="shrink-0 underline font-medium">先略過</button>
-        </div>
-      ) : quickMode && result && checkedNumber ? (
-        <p
-          className={`mb-3 px-3 py-2 rounded-lg text-sm ${result.isMatch && !isExpiredMatch(result) ? 'bg-red-50 text-red-700 font-bold' : 'bg-gray-50 text-gray-600'}`}
-        >
-          {checkedNumber.length === 3 ? '末 3 碼' : '號碼'} <span className="font-mono font-bold">{checkedNumber}</span>：
-          {isExpiredMatch(result) ? `只和已過領獎期限的 ${result.period} 相同` : resultLabel(result)}・已記錄
-        </p>
-      ) : null}
-      </div>
-
-      <label className="mb-3 flex items-start gap-2 text-sm text-gray-600 cursor-pointer select-none">
-        <input type="checkbox" checked={quickMode} onChange={toggleQuickMode} className="mt-0.5 w-4 h-4 accent-indigo-600" />
-        <span>連續對獎（輸入末 3 碼，沒中就直接打下一張；對中時再輸入完整 8 碼確認獎項）</span>
-      </label>
-
-      {/* AI 圖片辨識設定（正式版不內建金鑰時，使用者可填自己的金鑰） */}
-      {!hasBuiltInGeminiApiKey() && (
-        <div className="mb-4 text-xs text-gray-500">
-          <button type="button" onClick={() => setShowAiSettings(!showAiSettings)} className="underline hover:text-gray-700">
-            {hasApiKey ? 'AI 圖片辨識：已啟用（修改金鑰）' : '（進階）紙本發票沒有 QR Code？可啟用 AI 圖片辨識'}
-          </button>
-          {showAiSettings && (
-            <div className="mt-2 p-3 bg-gray-50 rounded-lg border border-gray-200">
-              <label htmlFor="gemini-key" className="block font-bold text-gray-700 mb-1">Gemini API 金鑰</label>
-              <div className="flex gap-2">
-                <input
-                  id="gemini-key"
-                  type="password"
-                  autoComplete="off"
-                  value={aiKeyInput}
-                  onChange={(e) => setAiKeyInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') saveAiKey(); }}
-                  placeholder="AIza..."
-                  className="flex-grow p-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-indigo-400"
-                />
-                <button type="button" onClick={saveAiKey} className="px-3 py-2 bg-indigo-600 text-white rounded-lg font-medium">
-                  儲存
-                </button>
-              </div>
-              <p className="mt-1">
-                需要一組免費的 Google Gemini API 金鑰，可到 <a href={GEMINI_KEY_HELP_URL} target="_blank" rel="noreferrer" className="underline text-indigo-600">Google AI Studio</a> 申請。
-                金鑰只存在這個瀏覽器，辨識時照片會直接傳給 Google。清空後儲存即可移除。
-              </p>
-            </div>
-          )}
-        </div>
-      )}
-
       {notice && (
         <div className={`mb-4 p-3 rounded-lg border text-sm flex items-start justify-between gap-3 ${NOTICE_STYLES[notice.tone]}`} role="alert">
           <span className="whitespace-pre-line">{notice.text}</span>
@@ -516,11 +474,10 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
         </div>
       )}
 
-      {/* Result Display */}
-      {/* 連續對獎時由輸入框下方的精簡結果朗讀，避免重複 */}
+      {/* 詳細結果。連續對獎沒中時，輸入框下方那一行就夠了；朗讀也由那一行負責 */}
       <div aria-live={quickMode ? undefined : 'polite'}>
-        {result && (
-          <div className={`rounded-xl p-6 text-center transition-all duration-300 transform ${getResultColor(result)}`}>
+        {result && !isPlainMiss && (
+          <div className={`mb-4 rounded-xl p-6 text-center transition-all duration-300 transform ${getResultColor(result)}`}>
             {result.isMatch ? (
               <div>
                 {result.period && (
@@ -537,7 +494,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
                   && !(result.mayBeHigher && quickMode && pendingWin && checkedNumber === pendingWin.number) && (
                   <div className="mt-2 text-sm font-medium">{result.description}</div>
                 )}
-                {result.matchedNumber && <div className="mt-4 font-mono font-bold bg-black/10 inline-block px-4 py-1 rounded">對照獎號：{result.matchedNumber}</div>}
+                {result.matchedNumber && <div className="mt-4 font-mono font-bold bg-black/10 inline-block max-w-full break-words px-4 py-1 rounded">對照獎號：{result.matchedNumber}</div>}
                 {isExpiredMatch(result) ? (
                   <div className="mt-3 text-sm">
                     這期的領獎期限到 {formatShortDate(getClaimWindow(result.period!)!.claimEnd)} 為止，已經不能領獎。
@@ -602,6 +559,58 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
         )}
       </div>
 
+      <label className="mb-1 flex items-start gap-2 text-sm text-gray-600 cursor-pointer select-none">
+        <input type="checkbox" checked={quickMode} onChange={toggleQuickMode} className="mt-0.5 w-4 h-4 accent-indigo-600" />
+        <span>連續對獎（輸入末 3 碼，沒中就直接打下一張；對中時再輸入完整 8 碼確認獎項）</span>
+      </label>
+
+      {/* AI 圖片辨識設定（正式版不內建金鑰時，使用者可填自己的金鑰） */}
+      {!hasBuiltInGeminiApiKey() && (
+        <div className="text-sm text-gray-600">
+          <button type="button" onClick={() => setShowAiSettings(!showAiSettings)} className="py-2 text-left underline hover:text-gray-900">
+            {hasApiKey ? 'AI 圖片辨識：已啟用（修改金鑰）' : '沒有 QR Code？啟用 AI 圖片辨識（進階）'}
+          </button>
+          {showAiSettings && (
+            <div className="mt-2 p-3 bg-gray-50 rounded-lg border border-gray-200">
+              <label htmlFor="gemini-key" className="block font-bold text-gray-700 mb-1">Gemini API 金鑰</label>
+              <div className="flex gap-2">
+                <input
+                  id="gemini-key"
+                  type="password"
+                  autoComplete="off"
+                  value={aiKeyInput}
+                  onChange={(e) => setAiKeyInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') saveAiKey(); }}
+                  placeholder="AIza..."
+                  className="flex-grow p-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-indigo-400"
+                />
+                <button type="button" onClick={saveAiKey} className="px-3 py-2 bg-indigo-600 text-white rounded-lg font-medium">
+                  儲存
+                </button>
+              </div>
+              <p className="mt-1">
+                需要一組免費的 Google Gemini API 金鑰，可到 <a href={GEMINI_KEY_HELP_URL} target="_blank" rel="noreferrer" className="underline text-indigo-600">Google AI Studio</a> 申請。
+                金鑰只存在這個瀏覽器，辨識時照片會直接傳給 Google。清空後儲存即可移除。
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {comparePeriods.length > 0 && (
+        <div className="mt-3 pt-4 border-t border-gray-100 space-y-2 text-sm text-gray-600">
+          <p>
+            輸入號碼會{comparePeriods.length > 1 ? '同時' : ''}比對 {comparePeriods.map(item => (isClaimExpired(item.period) ? `${item.period}（已過領獎期限）` : item.period)).join(' 和 ')}。{getClaimablePeriods(winningNumbersList).length > 1 ? '可在「獎號」切換期別；' : ''}掃描發票會自動選對期別。
+          </p>
+          {upcoming && upcomingStatus === 'upcoming' && (
+            <div>
+              下一期 {upcoming.period} 將於 {formatMonthDay(upcoming.drawDate)} 開獎，{upcoming.monthsLabel}的發票到時再對；先對過的會自動重新對獎。
+              <CalendarLinks event={drawDayEvent(upcoming.drawDate, siteUrl())} label="每期開獎提醒" />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Live QR Scanner Modal */}
       <QrScannerModal
         isOpen={isScannerOpen}
@@ -637,7 +646,7 @@ const ClaimInfo: React.FC<{ result: CheckResult }> = ({ result }) => {
       <p>・紙本發票、電子發票證明聯：帶著中獎發票與身分證件去領獎。</p>
       <p>・存在手機條碼的雲端發票：財政部會通知中獎，也可以設定自動匯款到帳戶。</p>
       {claim && <p>・領獎期間：{formatShortDate(claim.claimStart)} ～ {formatShortDate(claim.claimEnd)}</p>}
-      <a href={OFFICIAL_CLAIM_INFO_URL} target="_blank" rel="noreferrer" className="inline-block pt-1 text-indigo-600 underline">
+      <a href={OFFICIAL_CLAIM_INFO_URL} target="_blank" rel="noreferrer" className="inline-block py-1.5 text-indigo-600 underline">
         領獎地點與規定請看財政部說明 ↗
       </a>
     </div>

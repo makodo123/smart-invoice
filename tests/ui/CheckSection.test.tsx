@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import CheckAndRecords from './CheckAndRecords';
 import { checkAgainstPeriods, checkInvoice } from '../../utils/checkLogic';
+import * as qrScanner from '../../utils/qrScanner';
 import { LIST, MAY_JUN } from './fixtures';
 
 /** 輸入號碼（與使用者在輸入框打字相同，會觸發 onChange） */
@@ -82,8 +83,9 @@ describe('快速對獎畫面', () => {
     expect(screen.getByText('115年 05~06月')).toBeInTheDocument();
   });
 
-  test('兩期都沒中：說明兩期皆未中獎', () => {
+  test('一般模式兩期都沒中：說明兩期皆未中獎', () => {
     renderSection();
+    useNormalMode();
     typeNumber('000');
     expect(screen.getByText('😔 沒中獎')).toBeInTheDocument();
     expect(screen.getByText('115年 07~08月、115年 05~06月 皆未中獎')).toBeInTheDocument();
@@ -127,7 +129,7 @@ describe('快速對獎畫面', () => {
 });
 
 describe('歷史紀錄', () => {
-  const historyRows = () => screen.getAllByRole('button', { name: /這筆紀錄$/ }).map((button) => button.closest('div.flex.justify-between') as HTMLElement);
+  const historyRows = () => screen.getAllByRole('button', { name: /這筆紀錄$/ }).map((button) => button.closest('[data-record]') as HTMLElement);
 
   const addEntries = (...numbers: string[]) => {
     for (const number of numbers) {
@@ -145,8 +147,7 @@ describe('歷史紀錄', () => {
     addEntries('54348835');
     const [row] = historyRows();
     expect(within(row).getByText('54348835')).toBeInTheDocument();
-    expect(within(row).getByText('10/29 12:00')).toBeInTheDocument();
-    expect(within(row).getByText('· 115年 07~08月')).toBeInTheDocument();
+    expect(row).toHaveTextContent('115年 07~08月・10/29 12:00 對獎');
     expect(within(row).getByText('頭獎')).toBeInTheDocument();
   });
 
@@ -175,7 +176,7 @@ describe('歷史紀錄', () => {
     renderSection();
     const [row] = historyRows();
     expect(within(row).getByText('待 1/25 開獎')).toBeInTheDocument();
-    expect(within(row).getByText('· 115年 11~12月（尚無獎號）')).toBeInTheDocument();
+    expect(row).toHaveTextContent('115年 11~12月（尚無獎號）・10/29');
     expect(within(row).queryByText(/屬於/)).not.toBeInTheDocument();
   });
 
@@ -188,6 +189,9 @@ describe('歷史紀錄', () => {
   test('清除全部要按兩次確認，取消則保留', () => {
     renderSection();
     addEntries('000');
+    // 放在所有紀錄與備份的下面，不容易誤按
+    const position = screen.getByText(/備份與還原紀錄/).compareDocumentPosition(screen.getByRole('button', { name: '清除全部' }));
+    expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '清除全部' }));
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(historyRows()).toHaveLength(1);
@@ -217,8 +221,8 @@ describe('連續對獎（預設開啟）', () => {
   test('末 3 碼沒中：馬上記錄並清空，直接打下一張', () => {
     renderSection();
     typeNumber('123');
-    expect(screen.getByText('😔 沒中獎')).toBeInTheDocument();
     expect(caption()).toHaveTextContent('末 3 碼 123：未中獎・已記錄');
+    expect(screen.queryByText('😔 沒中獎')).not.toBeInTheDocument(); // 只顯示一行，不重複用大卡片
     expect(input()).toHaveValue('');
     expect(historyButton('123')).toBeInTheDocument();
     expect(pendingPrompt()).not.toBeInTheDocument();
@@ -226,7 +230,18 @@ describe('連續對獎（預設開啟）', () => {
     // 打下一張的途中保留上一張的結果
     typeNumber('9');
     expect(input()).toHaveValue('9');
+    expect(caption()).toHaveTextContent('末 3 碼 123：未中獎');
+  });
+
+  test('照片掃描到沒中的發票：仍顯示完整的結果與發票明細', async () => {
+    // 字軌 8 碼 + 民國日期 1150801 + 隨機碼 1234 + 未稅與總計（16 進位）+ 買方、賣方統編 + 加密驗證資訊
+    vi.spyOn(qrScanner, 'decodeQRFromImage').mockResolvedValue(`AB123456781150801123400000064000000640000000012345678${'A'.repeat(24)}:**********:1:1:1:`);
+    renderSection();
+    const file = document.querySelector('input[type=file]') as HTMLInputElement;
+    await act(async () => { fireEvent.change(file, { target: { files: [new File(['x'], 'invoice.png', { type: 'image/png' })] } }); });
     expect(screen.getByText('😔 沒中獎')).toBeInTheDocument();
+    expect(screen.getByText('2026/08/01')).toBeInTheDocument();
+    vi.restoreAllMocks();
   });
 
   test('末 3 碼對中：請輸入完整 8 碼，確認後以完整號碼取代末 3 碼的紀錄', () => {
@@ -257,7 +272,7 @@ describe('連續對獎（預設開啟）', () => {
     // 回到輸入末 3 碼
     expect(input()).toHaveAttribute('placeholder', '輸入末 3 碼');
     typeNumber('123');
-    expect(screen.getByText('😔 沒中獎')).toBeInTheDocument();
+    expect(caption()).toHaveTextContent('未中獎・已記錄');
   });
 
   test('末 3 碼與特別獎相同也要輸入完整號碼確認', () => {
@@ -266,7 +281,7 @@ describe('連續對獎（預設開啟）', () => {
     expect(screen.getByText('⚠️ 疑似中獎')).toBeInTheDocument();
     expect(pendingPrompt()).toBeInTheDocument();
     typeNumber('12345565');
-    expect(screen.getByText('😔 沒中獎')).toBeInTheDocument();
+    expect(caption()).toHaveTextContent('號碼 12345565：未中獎・已記錄');
     expect(historyButton('12345565')).toBeInTheDocument();
     expect(historyButton('565')).not.toBeInTheDocument();
   });
@@ -308,7 +323,7 @@ describe('連續對獎（預設開啟）', () => {
     expect(historyButton('835')).toBeInTheDocument();
     expect(screen.getByText('至少六獎')).toBeInTheDocument();
     typeNumber('123');
-    expect(screen.getByText('😔 沒中獎')).toBeInTheDocument();
+    expect(caption()).toHaveTextContent('末 3 碼 123：未中獎');
     expect(historyButton('123')).toBeInTheDocument();
   });
 
@@ -340,9 +355,10 @@ describe('連續對獎（預設開啟）', () => {
 });
 
 describe('尚未開獎的下一期', () => {
-  test('顯示下一期的開獎日，沒中獎時提醒該期發票要等開獎', () => {
+  test('顯示下一期的開獎日，提醒該期發票要等開獎；一般模式沒中獎時再提醒一次', () => {
     renderSection();
-    expect(screen.getByText('下一期 115年 09~10月 將於 11/25 開獎。')).toBeInTheDocument();
+    expect(screen.getByText(/下一期 115年 09~10月 將於 11\/25 開獎，9–10 月的發票到時再對/)).toBeInTheDocument();
+    useNormalMode();
     typeNumber('12345678');
     expect(screen.getByText('😔 沒中獎')).toBeInTheDocument();
     expect(screen.getByText(/9–10 月的發票請等 11\/25 開獎後再對/)).toBeInTheDocument();
@@ -352,9 +368,8 @@ describe('尚未開獎的下一期', () => {
     vi.setSystemTime(new Date(2026, 10, 25, 10, 0));
     renderSection();
     expect(screen.getByText(/今天（11\/25）是 115年 09~10月 開獎日，號碼通常下午公布/)).toBeInTheDocument();
-    expect(screen.queryByText(/請按下方「更新號碼」/)).not.toBeInTheDocument();
-    typeNumber('12345678');
-    expect(screen.getByText(/9–10 月的發票請等 11\/25 開獎後再對/)).toBeInTheDocument();
+    expect(screen.getByText(/9–10 月的發票到時再對/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '更新號碼' })).not.toBeInTheDocument();
   });
 
   test('開獎日已過但還沒更新獎號：直接提供更新按鈕', () => {
@@ -478,9 +493,10 @@ describe('標記已領獎與領獎提醒', () => {
     expect(JSON.parse(localStorage.getItem('invoice_history')!).map((h: { claimedAt?: number }) => Boolean(h.claimedAt))).toEqual([false, true]);
   });
 
-  test('未中獎與「核對全碼」不能標記，也不列入提醒', () => {
+  test('未中獎與「請輸入 8 碼確認」不能標記，也不列入提醒', () => {
     renderSection();
     ['000', '565'].forEach(typeNumber);
+    expect(screen.getAllByText('請輸入 8 碼確認').length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: /已領獎$/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/中獎發票沒領/)).not.toBeInTheDocument();
   });
@@ -495,9 +511,9 @@ describe('標記已領獎與領獎提醒', () => {
   test('下一期開獎日與領獎期限都能加入 Google 日曆', () => {
     seed(win());
     renderSection();
-    const draw = new URL(screen.getByRole('link', { name: /每期開獎提醒我：Google 日曆/ }).getAttribute('href')!);
+    const draw = new URL(screen.getByRole('link', { name: /每期開獎提醒：Google 日曆/ }).getAttribute('href')!);
     expect(draw.searchParams.get('dates')).toBe('20261125T120000Z/20261125T123000Z');
-    const claim = new URL(screen.getByRole('link', { name: /加入領獎提醒：Google 日曆/ }).getAttribute('href')!);
+    const claim = new URL(screen.getByRole('link', { name: /領獎提醒：Google 日曆/ }).getAttribute('href')!);
     expect(claim.searchParams.get('text')).toBe('領統一發票獎金（1/5 截止）');
   });
 

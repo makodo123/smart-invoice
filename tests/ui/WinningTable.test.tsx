@@ -75,8 +75,12 @@ describe('獎號表', () => {
 
   test('顯示特別獎、特獎與三組頭獎號碼', () => {
     renderTable();
-    for (const number of ['89996565', '91098182', '54348835', '44991397', '06595111']) {
-      expect(screen.getByText(number)).toBeInTheDocument();
+    for (const number of ['89996565', '91098182']) expect(screen.getByText(number)).toBeInTheDocument();
+    // 頭獎的末 3 碼用顏色標出，方便對照
+    for (const number of ['54348835', '44991397', '06595111']) {
+      const suffix = screen.getByText(number.slice(5));
+      expect(suffix).toHaveClass('text-red-600');
+      expect(suffix.parentElement).toHaveTextContent(new RegExp(`^${number}$`));
     }
   });
 

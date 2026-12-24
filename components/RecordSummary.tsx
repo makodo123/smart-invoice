@@ -2,7 +2,7 @@ import React from 'react';
 import { HistoryItem } from '../types';
 import { daysLeftText, summarizeUnclaimed, URGENT_DAYS } from '../utils/claims';
 
-/** 「對獎」下方的一行摘要：有幾筆紀錄、還有幾張沒領，按下去到「紀錄」 */
+/** 「對獎」下方的摘要：有幾筆紀錄、還有幾張沒領，按下去到「紀錄」 */
 const RecordSummary: React.FC<{ history: HistoryItem[]; onOpen: () => void }> = ({ history, onOpen }) => {
   if (history.length === 0) return null;
   const unclaimed = summarizeUnclaimed(history);
@@ -16,12 +16,12 @@ const RecordSummary: React.FC<{ history: HistoryItem[]; onOpen: () => void }> = 
       }`}
     >
       <span>
-        已記錄 {history.length} 筆
         {unclaimed && (
-          <span className="font-bold">
-            {unclaimed.notStarted ? `，${unclaimed.count} 張中獎` : `，還有 ${unclaimed.count} 張中獎沒領（${daysLeftText(unclaimed.daysLeft)}）`}
+          <span className="block font-bold">
+            {unclaimed.notStarted ? `${unclaimed.count} 張中獎` : `${unclaimed.count} 張中獎沒領（${daysLeftText(unclaimed.daysLeft)}）`}
           </span>
         )}
+        共 {history.length} 筆紀錄
       </span>
       <span className="shrink-0 font-bold text-indigo-700">看紀錄 ›</span>
     </button>

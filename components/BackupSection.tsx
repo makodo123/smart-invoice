@@ -47,8 +47,8 @@ const BackupSection: React.FC<Props> = ({ hasRecords, onRestored }) => {
 
   const buttonClass = 'px-3 py-2 rounded-lg border border-gray-300 bg-white text-gray-700 font-medium hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed';
   return (
-    <details className="mt-6 text-xs text-gray-600">
-      <summary className="cursor-pointer py-1 text-gray-500 hover:text-gray-700 underline">備份與還原紀錄（換手機時用）</summary>
+    <details className="mt-6 text-sm text-gray-600">
+      <summary className="cursor-pointer py-2 text-gray-600 hover:text-gray-900 underline">備份與還原紀錄（換手機時用）</summary>
       <div className="mt-2 p-3 bg-gray-50 rounded-lg space-y-3">
         <p>歷史紀錄只存在這個瀏覽器，換手機或清除瀏覽資料就會消失。請先下載備份檔，再到新手機還原。</p>
         <div className="flex flex-wrap gap-2">

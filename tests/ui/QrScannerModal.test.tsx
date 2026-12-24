@@ -33,6 +33,8 @@ describe('QR Code 掃描視窗', () => {
     renderModal();
     expect(await screen.findByText(/無法存取相機/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重新啟動相機' })).toBeInTheDocument();
+    // 掃描框不和錯誤說明疊在一起
+    expect(document.querySelector('[data-scan-frame]')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /從相簿\/檔案選擇/ })).toBeInTheDocument();
   });
 

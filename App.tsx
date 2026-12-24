@@ -127,11 +127,12 @@ const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-purple-50 p-4 pb-24 md:p-8">
       <main className="max-w-3xl mx-auto">
-        <header className="text-center mb-5 md:mb-8 pt-2 md:pt-4">
-          <h1 className="text-3xl md:text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-purple-600 mb-2">
+        <header className="text-center mb-4 md:mb-8 md:pt-4">
+          <h1 className="text-2xl md:text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-purple-600 md:mb-2">
             統一發票智慧對獎
           </h1>
-          <p className="text-gray-500 font-medium">輸入號碼 • 掃描 QR Code • Gmail 自動對獎</p>
+          {/* 手機不顯示副標題，讓輸入框靠上；底部的分頁列已說明有哪些功能 */}
+          <p className="hidden md:block text-gray-500 font-medium">輸入號碼 • 掃描 QR Code • Gmail 自動對獎</p>
         </header>
 
         <TabBar tab={tab} onSelect={selectTab} unclaimedCount={summarizeUnclaimed(history)?.count ?? 0} />
@@ -251,12 +252,12 @@ const App: React.FC = () => {
           <HistorySection history={history} invoices={invoices} onRestored={recheck} />
         </div>
 
-        <footer className="text-center mt-12 text-gray-500 text-sm">
+        <footer className="text-center mt-8 md:mt-12 text-gray-500 text-sm">
           <p>資料來源：財政部電子發票整合服務平台</p>
           <p className="mt-1 text-xs">中獎與否請以財政部公告為準</p>
           <p className="mt-3 text-xs">沒有網路時也能用上次下載的獎號對獎。</p>
           {installMode !== 'installed' && !(showInstallCard && tab === 'check') && (
-            <button type="button" onClick={openInstallCard} className="mt-1 py-1.5 text-xs text-indigo-700 underline">安裝到手機桌面</button>
+            <button type="button" onClick={openInstallCard} className="mt-1 py-2 text-sm text-indigo-700 underline">安裝到手機桌面</button>
           )}
           {hasGeminiApiKey() && <p className="mt-1 text-xs">圖片辨識技術由 Google Gemini 提供</p>}
         </footer>

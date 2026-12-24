@@ -5,7 +5,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** 剩下幾天以內用醒目的顏色提醒 */
 export const URGENT_DAYS = 14;
 
-/** 確定中獎的紀錄才能標記已領（「核對全碼」還不確定有沒有中） */
+/** 確定中獎的紀錄才能標記已領（末幾碼相同、還沒輸入完整號碼的不確定有沒有中） */
 export const canMarkClaimed = (item: HistoryItem): boolean => item.result.isMatch && !item.result.isPartial;
 
 export interface UnclaimedSummary {

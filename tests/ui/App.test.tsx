@@ -140,7 +140,7 @@ describe('主要分頁', () => {
     typeNumber('54348835');
     typeNumber('000');
     const summary = screen.getByRole('button', { name: /看紀錄/ });
-    expect(summary).toHaveTextContent('已記錄 2 筆，還有 1 張中獎沒領（剩 68 天）');
+    expect(summary).toHaveTextContent(/1 張中獎沒領（剩 68 天）\s*共 2 筆紀錄/);
     expect(tabButton(/紀錄，1 張中獎發票還沒領/)).toBeInTheDocument();
     fireEvent.click(summary);
     expect(heading('歷史紀錄')).toBeInTheDocument();
