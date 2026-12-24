@@ -8,6 +8,17 @@
   "display": "standalone",
   "background_color": "#eef2ff",
   "theme_color": "#4f46e5",
+  "categories": ["finance", "utilities"],
+  "shortcuts": [
+    { "name": "掃描 QR Code", "short_name": "掃描", "url": "./#scan", "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "中獎號碼", "short_name": "獎號", "url": "./#numbers", "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "歷史紀錄", "short_name": "紀錄", "url": "./#records", "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+  ],
+  "screenshots": [
+    { "src": "screenshot-check.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "輸入末 3 碼或掃描 QR Code 對獎" },
+    { "src": "screenshot-numbers.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "查看各期中獎號碼與領獎期間" },
+    { "src": "screenshot-records.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "歷史紀錄與領獎提醒" }
+  ],
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
