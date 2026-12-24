@@ -1,6 +1,6 @@
 {
   "name": "Smart Invoice Winner",
-  "description": "A Taiwan Uniform Invoice checker: official winning numbers, live QR Code scanning, Gmail e-invoice scanning, and optional Gemini image recognition.",
+  "description": "A Taiwan Uniform Invoice checker: official winning numbers and cloud invoice prizes, live QR Code scanning, Gmail e-invoice scanning, claim reminders, and optional Gemini image recognition.",
   "requestFramePermissions": [
     "camera"
   ]

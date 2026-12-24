@@ -1,7 +1,7 @@
 {
   "name": "統一發票智慧對獎",
   "short_name": "發票對獎",
-  "description": "輸入號碼、掃描 QR Code 或 Gmail 自動對獎",
+  "description": "統一發票對獎：輸入號碼、掃描 QR Code、Gmail 自動對獎，支援雲端發票專屬獎、領獎提醒與離線使用",
   "lang": "zh-TW",
   "start_url": "./",
   "scope": "./",
