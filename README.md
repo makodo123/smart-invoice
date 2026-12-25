@@ -1,6 +1,6 @@
 # 統一發票智慧對獎
 
-> 輸入號碼、掃描電子發票 QR Code，或授權讀取 Gmail 的電子發票通知信，自動和財政部開獎號碼比對。支援一般獎項與雲端發票專屬獎，並提醒開獎與領獎期限。
+> 輸入號碼、掃描電子發票 QR Code，或授權讀取 Gmail 的電子發票通知信，自動和財政部開獎號碼比對。支援一般獎項與雲端發票專屬獎，提醒開獎與領獎期限，並可安裝到手機桌面離線使用。
 
 網站：<https://makodo123.github.io/smart-invoice/>（免註冊，可以安裝到手機桌面）
 
@@ -23,8 +23,12 @@
 ### 輸入號碼對獎
 
 - 輸入末 3 碼或完整 8 碼，比對選取的期別與前一期。
-- 「連續對獎」預設開啟：沒中就直接打下一張；末 3 碼對中時，再輸入完整 8 碼確認獎項（也可以先略過）。
+- 「連續對獎」預設開啟：沒中只顯示一行結果，直接打下一張；末 3 碼對中時，再輸入完整 8 碼確認獎項（也可以先略過）。
 - 只列出還能領獎的期別（領獎末日遇週六、週日順延到週一），新一期開獎後自動切到最新一期。
+
+### 查看獎號
+
+- 列出各期的中獎號碼、獎金與領獎期間；頭獎末 3 碼標成紅色，相同就至少中六獎。
 
 ### 掃描 QR Code
 
@@ -51,6 +55,7 @@
 
 - 顯示預估實拿金額（三獎以上扣 20% 所得稅、五獎以上與專屬獎扣 0.4% 印花稅；設定自動匯款的免印花稅）、應備文件與領獎期間。
 - 中獎紀錄可以標記「已領」；還沒領的會提醒張數與最近的領獎期限。
+- 末 3 碼和特別獎或特獎相同時還不能確定中獎，紀錄會標示「請輸入 8 碼確認」。
 - 開獎日與領獎期限可以加入 Google 日曆，或下載 `.ics` 檔給 iPhone 等其他行事曆。
 - 換手機時可以下載備份檔再還原；還原只加入缺少的紀錄，不刪除現有的，備份檔不含 Gemini 金鑰。
 - 對獎時還沒開獎的發票，開獎後再開啟網站會自動重新對獎，在任何分頁都看得到結果。
@@ -111,6 +116,8 @@ cd smart-invoice
 npm install
 ```
 
+`.npmrc` 設定了 `ignore-scripts=true`，安裝套件時不執行安裝腳本；目前的套件都不需要。之後加入需要安裝腳本的套件時，請先確認來源再個別執行。
+
 要測試 AI 辨識或 Gmail 時，再建立 `.env.local`（可複製 `.env.example`；這個檔案不會提交到 Git）：
 
 ```
@@ -152,7 +159,9 @@ Client ID 是公開資訊，可以提交進 repo；保護它的是上面的 Auth
 - **內容安全政策（CSP）**：正式版頁面帶有 `Content-Security-Policy`（設定在 `csp.ts`，由 `vite.config.ts` 只在 `npm run build` 時加入；開發模式需要內嵌程式所以不套用）。只允許執行自己的程式與 Google 登入元件，並載入 Google 字型；資料只能送到獎號來源、Gmail、Google 登入與 Gemini；新增外部服務時要一併更新 `csp.ts`。
 - **PDF 與信件解析**：pdf.js 6 起不使用 `eval`，PDF 內容不會觸發動態產生的程式碼；信件文字先合併連續空白再比對，避免惡意信件讓網頁卡住。信件與 PDF 都限制讀取的大小，PDF 另外限制頁數（前 50 頁）與時間；每封信最多採用 100 張發票、讀 10 個 PDF。Gmail 掃描的結果不會取代或擠掉既有的中獎紀錄，一次最多存入 50 筆。
 - **防止嵌入**：正式版被其他網頁用 iframe 嵌入時只顯示連結，不顯示功能（GitHub Pages 不能設定 `frame-ancestors`）。
-- **共用網域**：同一個 `github.io` 帳號下的網站共用瀏覽器儲存空間；其他網站如果有漏洞，就可能讀到這裡的歷史紀錄與 Gemini 金鑰。
+- **共用網域**：同一個 `github.io` 帳號下的網站共用瀏覽器儲存空間；其他網站如果有漏洞，就可能讀到這裡的歷史紀錄與 Gemini 金鑰。離線快取的名稱帶有 `smart-invoice-`，更新時只清理自己的。
+- **官方獎號檔**：RSS 會原樣放在網站上，所以更新時先檢查（`scripts/invoiceFeed.mjs`），含有不明的命名空間、DOCTYPE、樣式表等可能讓瀏覽器執行程式的內容就拒絕，保留原有獎號。
+- **套件**：不執行安裝腳本（見 `.npmrc`），降低惡意套件在安裝時執行程式的風險。
 - **GitHub Actions**：外部 actions 以 commit 編號固定版本；`.github/dependabot.yml` 每月開 PR 更新 actions 與 npm 套件。
 - **金鑰**：正式版不打包 Gemini 金鑰；Google OAuth Client ID 是公開資訊，不使用 Client Secret。
 
@@ -176,6 +185,7 @@ npm test
 | `tests/pdfInvoices.test.ts` | PDF 附件，包含有密碼的帳單與惡意 PDF |
 | `tests/gmailLogin.test.ts` | Google 登入的各種失敗情況、忙碌時重試、中斷連線（使用模擬的 Google） |
 | `tests/csp.test.ts` | 內容安全政策 |
+| `tests/siteSecurity.test.ts` | 官方獎號檔的安全檢查、離線快取只清理自己的 |
 | `tests/install.test.ts` | 安裝到手機桌面的方式判斷，manifest 的圖示、捷徑與截圖 |
 | `tests/ui/` | 模擬使用者操作畫面，固定今天的日期，結果不會隨時間改變 |
 
@@ -193,7 +203,7 @@ npm test
 
 ## 資料來源
 
-獎號來自[財政部官方 RSS](https://invoice.etax.nat.gov.tw/invoice.xml)。瀏覽器不能直接讀取官方網址，所以由 GitHub Actions（`.github/workflows/update-invoice-feed.yml`）每天同步到 `public/invoice.xml`，開獎日 14:10～22:10 每小時再同步一次（GitHub 排程可能延遲）。
+獎號來自[財政部官方 RSS](https://invoice.etax.nat.gov.tw/invoice.xml)。瀏覽器不能直接讀取官方網址，所以由 GitHub Actions（`.github/workflows/update-invoice-feed.yml`）每天同步到 `public/invoice.xml`，開獎日 14:10～22:10 每小時再同步一次（GitHub 排程可能延遲）。檔案不完整或含有可疑內容時不更新，該次排程會顯示失敗。
 
 雲端發票專屬獎來自[財政部公布的 PDF 清單](https://invoice.etax.nat.gov.tw/cloudNowNumber.html)。排程發現新清單時自動轉換，並檢查標題、期別、筆數與排序，不符合就不更新：
 
