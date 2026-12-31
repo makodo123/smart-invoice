@@ -1,3 +1,6 @@
+/** 一次最多處理的字數；超大的內容會讓畫面卡住好幾秒 */
+export const MAX_LIST_LENGTH = 50_000;
+
 export interface ParsedInvoiceList {
   /** 不重複的號碼：含字軌的是 AB12345678，其他是 3～8 碼數字 */
   numbers: string[];

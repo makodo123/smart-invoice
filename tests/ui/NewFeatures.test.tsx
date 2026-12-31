@@ -57,6 +57,19 @@ describe('一次對多張', () => {
     expect(screen.queryByRole('region', { name: '一次對多張' })).not.toBeInTheDocument();
   });
 
+  test('貼上超大量的內容時不處理，說明原因', () => {
+    renderPage();
+    const input = screen.getByLabelText('發票號碼');
+    const paste = (text: string) => fireEvent.paste(input, { clipboardData: { getData: () => text } });
+    expect(paste('54348835\n'.repeat(6000))).toBe(false);
+    expect(screen.getByRole('alert')).toHaveTextContent('貼上的內容太多，沒有對獎');
+    expect(screen.queryByRole('region', { name: '一次對多張' })).not.toBeInTheDocument();
+    expect(getHistory()).toEqual([]);
+    paste('54348835\n00000000');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(panel()).toHaveTextContent('共 2 張');
+  });
+
   test('已領獎的標記不會因為重新對獎而消失', () => {
     renderPage();
     checkAll('54348835\n00000000');

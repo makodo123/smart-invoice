@@ -4,7 +4,7 @@ import { checkAgainstPeriods, needsFullNumber, pickBestResult, resultLabel } fro
 import { aiErrorMessage, analyzeInvoice, hasGeminiApiKey, hasBuiltInGeminiApiKey, getGeminiApiKey, setUserGeminiApiKey } from '../services/gemini';
 import { compressImage, UnreadableImageError } from '../utils/imageUtils';
 import { toInvoiceDigits } from '../utils/invoiceInput';
-import { parseInvoiceList } from '../utils/invoiceList';
+import { MAX_LIST_LENGTH, parseInvoiceList } from '../utils/invoiceList';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { removeHistoryItem, saveHistoryItem, saveInvoiceData, upsertTypedHistoryItem } from '../utils/storage';
 import { estimateNetPrize, OFFICIAL_CLAIM_INFO_URL } from '../utils/prize';
@@ -198,6 +198,11 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   /** 在輸入框貼上多個號碼時，改用「一次對多張」；只有一個號碼照原本的方式處理 */
   const handlePaste = (e: React.ClipboardEvent) => {
     const text = e.clipboardData.getData('text');
+    if (text.length > MAX_LIST_LENGTH) {
+      e.preventDefault();
+      setNotice({ tone: 'warn', text: '貼上的內容太多，沒有對獎。請只貼上發票號碼，或分次貼上。' });
+      return;
+    }
     if (parseInvoiceList(text).numbers.length < 2) return;
     e.preventDefault();
     setInputNum('');

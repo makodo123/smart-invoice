@@ -2,13 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { checkCloudInvoices, CloudCheck } from '../services/cloudCheck';
 import { CheckResult, HistoryItem, WinningNumbers } from '../types';
 import { checkAgainstPeriods, pickBestResult, resultLabel } from '../utils/checkLogic';
-import { parseInvoiceList, ParsedInvoiceList } from '../utils/invoiceList';
+import { MAX_LIST_LENGTH, parseInvoiceList, ParsedInvoiceList } from '../utils/invoiceList';
 import { getClaimablePeriods, isClaimExpired } from '../utils/period';
 import { saveHistoryItems, saveWins } from '../utils/storage';
 
 /** 紀錄最多 300 筆，一次對太多會擠掉其他紀錄 */
 const MAX_NUMBERS = 200;
-const MAX_TEXT_LENGTH = 50_000;
 const MAX_UNREADABLE_SHOWN = 5;
 
 interface Props {
@@ -103,7 +102,7 @@ const BatchCheck: React.FC<Props> = ({ winningNumbersList, selectedIndex, pasted
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={'AB-12345678\n12345678\n123 456 789'}
-          maxLength={MAX_TEXT_LENGTH}
+          maxLength={MAX_LIST_LENGTH}
           autoComplete="off"
           spellCheck={false}
           className="block w-full p-3 rounded-lg border-2 border-indigo-100 text-base font-mono text-gray-800 placeholder:text-gray-500 focus:border-indigo-500 outline-none"
