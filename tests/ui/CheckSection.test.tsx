@@ -78,7 +78,7 @@ describe('快速對獎畫面', () => {
     expect(screen.getByText('頭獎 (20萬)')).toBeInTheDocument();
     expect(screen.getByText('159,200')).toBeInTheDocument();
     expect(screen.getByText(/領獎期間：115\/10\/6 ～ 116\/1\/5/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /領獎地點與規定請看財政部說明/ })).toHaveAttribute('href', 'https://invoice.etax.nat.gov.tw/');
+    expect(screen.getByRole('link', { name: /領獎規定請看財政部說明/ })).toHaveAttribute('href', 'https://invoice.etax.nat.gov.tw/');
     // 另一期的結果也列出來
     expect(screen.getByText('115年 05~06月')).toBeInTheDocument();
   });

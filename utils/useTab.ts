@@ -3,8 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 export const TAB_IDS = ['check', 'numbers', 'gmail', 'records'] as const;
 export type TabId = (typeof TAB_IDS)[number];
 
-/** 桌面圖示的「掃描」捷徑（見 public/manifest.webmanifest）：開啟「對獎」並直接打開掃描視窗 */
+/** 桌面圖示的捷徑（見 public/manifest.webmanifest）：開啟「對獎」並直接打開掃描或手機條碼視窗 */
 const SCAN_HASH = '#scan';
+const BARCODE_HASH = '#barcode';
 
 const readTab = (): TabId => TAB_IDS.find(id => window.location.hash === `#${id}`) ?? 'check';
 
@@ -14,8 +15,9 @@ const readTab = (): TabId => TAB_IDS.find(id => window.location.hash === `#${id}
  */
 export const useTab = () => {
   const [tab, setTab] = useState(readTab);
-  /** 每次從「掃描」捷徑開啟就加 1 */
+  /** 每次從捷徑開啟就加 1 */
   const [scanRequest, setScanRequest] = useState(0);
+  const [barcodeRequest, setBarcodeRequest] = useState(0);
   const current = useRef(tab);
   const scrollTops = useRef<Partial<Record<TabId, number>>>({});
 
@@ -32,17 +34,18 @@ export const useTab = () => {
   }, [tab]);
 
   useEffect(() => {
-    const takeScanRequest = () => {
-      if (window.location.hash !== SCAN_HASH) return;
+    const takeShortcut = () => {
+      const { hash } = window.location;
+      if (hash !== SCAN_HASH && hash !== BARCODE_HASH) return;
       // 拿掉網址上的 #scan，重新整理時才不會又打開相機
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      setScanRequest(count => count + 1);
+      (hash === SCAN_HASH ? setScanRequest : setBarcodeRequest)(count => count + 1);
     };
     const onNavigate = () => {
       show(readTab());
-      takeScanRequest(); // 網站已開著時按捷徑，只會改變網址的 # 部分
+      takeShortcut(); // 網站已開著時按捷徑，只會改變網址的 # 部分
     };
-    takeScanRequest();
+    takeShortcut();
     window.addEventListener('popstate', onNavigate);
     window.addEventListener('hashchange', onNavigate);
     return () => {
@@ -66,5 +69,5 @@ export const useTab = () => {
     show(next);
   };
 
-  return { tab, selectTab, scanRequest };
+  return { tab, selectTab, scanRequest, barcodeRequest };
 };

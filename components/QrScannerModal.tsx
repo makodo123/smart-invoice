@@ -5,6 +5,7 @@ import { CheckResult, InvoiceData } from '../types';
 import { resultLabel, shortResultLabel } from '../utils/checkLogic';
 import { UnreadableImageError } from '../utils/imageUtils';
 import { readLocal, writeLocal } from '../utils/localStore';
+import { useDialog } from '../utils/useDialog';
 
 interface Props {
   isOpen: boolean;
@@ -65,7 +66,6 @@ export const QrScannerModal: React.FC<Props> = ({
   const lastDecodeAt = useRef(0);
   const decodeCount = useRef(0);
   const lastScan = useRef<{ number: string; at: number } | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
   // 每次啟動或停止相機就加 1：相機權限還沒回應前視窗就關閉時，用來辨認並關掉晚到的相機畫面
   const cameraRequest = useRef(0);
   // 每次開關視窗就加 1：讀取照片途中關閉視窗時，不再記錄結果
@@ -82,8 +82,7 @@ export const QrScannerModal: React.FC<Props> = ({
   continuousRef.current = continuous;
   const onScanSuccessRef = useRef(onScanSuccess);
   onScanSuccessRef.current = onScanSuccess;
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const dialogRef = useDialog(isOpen, onClose);
   const scannedListRef = useRef(scannedList);
   scannedListRef.current = scannedList;
 
@@ -248,38 +247,6 @@ export const QrScannerModal: React.FC<Props> = ({
     return () => {
       openSession.current += 1;
       stopCamera();
-    };
-  }, [isOpen]);
-
-  // 鍵盤與報讀軟體：開啟時焦點移進視窗、Tab 只在視窗內循環、Esc 關閉，關閉後焦點回到原本的按鈕；背景不捲動
-  useEffect(() => {
-    if (!isOpen) return;
-    const previousFocus = document.activeElement as HTMLElement | null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    dialogRef.current?.focus();
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onCloseRef.current();
-        return;
-      }
-      if (event.key !== 'Tab' || !dialogRef.current) return;
-      const items = [...dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([type="file"])')];
-      const first = items[0];
-      const last = items[items.length - 1];
-      const active = document.activeElement;
-      const outside = !dialogRef.current.contains(active) || active === dialogRef.current;
-      if (event.shiftKey ? outside || active === first : outside || active === last) {
-        event.preventDefault();
-        (event.shiftKey ? last : first)?.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = previousOverflow;
-      previousFocus?.focus?.();
     };
   }, [isOpen]);
 

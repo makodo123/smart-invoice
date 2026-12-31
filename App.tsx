@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
+import BarcodeModal from './components/BarcodeModal';
 import WinningTable from './components/WinningTable';
 import CheckSection from './components/CheckSection';
 import CloudPrizeSection from './components/CloudPrizeSection';
@@ -32,7 +33,8 @@ const App: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [offlineNotice, setOfflineNotice] = useState<{ source: Exclude<WinningNumbersSource, 'live'>; fetchedAt: number | null } | null>(null);
-  const { tab, selectTab, scanRequest } = useTab();
+  const { tab, selectTab, scanRequest, barcodeRequest } = useTab();
+  const [showBarcode, setShowBarcode] = useState(false);
   const installMode = useInstallMode();
   const [showInstallCard, setShowInstallCard] = useState(() => isMobile() && !readLocal(INSTALL_DISMISSED_KEY));
   const { history, invoices } = useRecords();
@@ -105,6 +107,11 @@ const App: React.FC = () => {
     loadData(false);
   }, []);
 
+  // 從桌面圖示的「手機條碼」捷徑開啟
+  useEffect(() => {
+    if (barcodeRequest > 0) setShowBarcode(true);
+  }, [barcodeRequest]);
+
   const selectPeriod = (index: number) => {
     pickedOlderPeriod.current = index > 0;
     setSelectedIndex(index);
@@ -127,12 +134,19 @@ const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-purple-50 p-4 pb-24 md:p-8">
       <main className="max-w-3xl mx-auto">
-        <header className="text-center mb-4 md:mb-8 md:pt-4">
+        <header className="flex items-center gap-1 mb-4 md:mb-8 md:pt-4">
+          <span className="w-[44px] shrink-0" />
+          <div className="flex-1 min-w-0 text-center">
           <h1 className="text-2xl md:text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-purple-600 md:mb-2">
             統一發票智慧對獎
           </h1>
           {/* 手機不顯示副標題，讓輸入框靠上；底部的分頁列已說明有哪些功能 */}
           <p className="hidden md:block text-gray-500 font-medium">輸入號碼 • 掃描 QR Code • Gmail 自動對獎</p>
+          </div>
+          <button type="button" onClick={() => setShowBarcode(true)} aria-label="手機條碼" title="手機條碼" className="w-[44px] shrink-0 py-1 flex flex-col items-center text-indigo-700 hover:text-indigo-600">
+            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 5v14M7 5v14M10 5v14M14 5v14M17 5v14M21 5v14" /></svg>
+            <span className="text-[11px] font-bold">條碼</span>
+          </button>
         </header>
 
         <TabBar tab={tab} onSelect={selectTab} unclaimedCount={summarizeUnclaimed(history)?.count ?? 0} />
@@ -251,6 +265,8 @@ const App: React.FC = () => {
         <div hidden={tab !== 'records'}>
           <HistorySection history={history} invoices={invoices} onRestored={recheck} />
         </div>
+
+        <BarcodeModal isOpen={showBarcode} onClose={() => setShowBarcode(false)} />
 
         <footer className="text-center mt-8 md:mt-12 text-gray-500 text-sm">
           <p>資料來源：財政部電子發票整合服務平台</p>

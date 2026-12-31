@@ -1,4 +1,4 @@
-import { HistoryItem } from '../types';
+import { HistoryItem, PrizeType } from '../types';
 import { getClaimWindow, isClaimExpired } from './period';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -16,6 +16,8 @@ export interface UnclaimedSummary {
   claimEnd: Date;
   /** 距離最近的期限還有幾天；0 代表今天截止 */
   daysLeft: number;
+  /** 這些發票中了哪些獎 */
+  prizeTypes: PrizeType[];
   /** 還沒到開始領獎的日期 */
   notStarted: boolean;
 }
@@ -27,13 +29,13 @@ const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(),
 
 /** 整理還沒領的中獎發票；沒有時回傳 null */
 export const summarizeUnclaimed = (history: HistoryItem[], now: Date = new Date()): UnclaimedSummary | null => {
-  const windows = history
-    .filter(item => canMarkClaimed(item) && !item.claimedAt && item.result.period && !isClaimExpired(item.result.period, now))
-    .flatMap(item => getClaimWindow(item.result.period!) ?? []);
+  const unclaimed = history.filter(item => canMarkClaimed(item) && !item.claimedAt && item.result.period && !isClaimExpired(item.result.period, now));
+  const windows = unclaimed.flatMap(item => getClaimWindow(item.result.period!) ?? []);
   if (windows.length === 0) return null;
   const nearest = windows.reduce((a, b) => (b.claimEnd < a.claimEnd ? b : a));
   return {
     count: windows.length,
+    prizeTypes: [...new Set(unclaimed.map(item => item.result.prizeType))],
     claimStart: nearest.claimStart,
     claimEnd: nearest.claimEnd,
     daysLeft: Math.round((startOfDay(nearest.claimEnd) - startOfDay(now)) / DAY_MS),

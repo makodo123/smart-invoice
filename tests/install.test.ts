@@ -72,6 +72,6 @@ describe('安裝到手機桌面', () => {
       const png = readFileSync(dir + src);
       expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(sizes);
     }
-    expect(manifest.shortcuts.map((item: { url: string }) => item.url)).toEqual(['./#scan', './#numbers', './#records']);
+    expect(manifest.shortcuts.map((item: { url: string }) => item.url)).toEqual(['./#scan', './#barcode', './#numbers', './#records']);
   });
 });

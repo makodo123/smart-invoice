@@ -7,6 +7,7 @@ import { resultLabel } from '../utils/checkLogic';
 import { formatShortDate, getClaimablePeriods, getClaimWindow } from '../utils/period';
 import { estimateNetPrize } from '../utils/prize';
 import { saveWins } from '../utils/storage';
+import ClaimPlaces from './ClaimPlaces';
 
 /** 官方網頁：各獎項清單 */
 const OFFICIAL_LIST_URL = 'https://invoice.etax.nat.gov.tw/cloudNowNumber.html';
@@ -123,6 +124,8 @@ const CloudWin: React.FC<{ number: string; result: CheckResult }> = ({ number, r
         <p>・會員載具：請到店家印出中獎發票再去領獎。</p>
         <p>・開獎前已印出紙本的，不能領專屬獎。同時中一般獎項時，只能領其中一個。</p>
         {claim && <p>・領獎期間：{formatShortDate(claim.claimStart)} ～ {formatShortDate(claim.claimEnd)}</p>}
+        <p className="pt-2 font-bold text-gray-800">去哪裡領</p>
+        <ClaimPlaces types={[result.prizeType]} />
         <p className="text-gray-600">已記錄在「紀錄」。</p>
       </div>
     </div>

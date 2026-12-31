@@ -235,6 +235,26 @@ describe('桌面圖示的捷徑', () => {
   });
 });
 
+describe('手機條碼', () => {
+  const barcode = () => screen.queryByRole('dialog', { name: '手機條碼' });
+
+  test('任何分頁都能從右上角打開', async () => {
+    await act(async () => { render(<App />); });
+    openTab(/獎號/);
+    fireEvent.click(screen.getByRole('button', { name: '手機條碼' }));
+    expect(barcode()).toBeInTheDocument();
+    fireEvent.click(within(barcode()!).getByRole('button', { name: '關閉視窗' }));
+    expect(barcode()).not.toBeInTheDocument();
+  });
+
+  test('桌面圖示的「手機條碼」捷徑直接打開，並清掉網址', async () => {
+    window.history.replaceState(null, '', '/#barcode');
+    await act(async () => { render(<App />); });
+    expect(barcode()).toBeInTheDocument();
+    expect(window.location.hash).toBe('');
+  });
+});
+
 describe('畫面發生未預期的錯誤', () => {
   test('顯示說明與重新整理按鈕，不是整頁空白', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});

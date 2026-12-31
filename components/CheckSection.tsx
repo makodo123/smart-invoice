@@ -4,6 +4,7 @@ import { checkAgainstPeriods, needsFullNumber, pickBestResult, resultLabel } fro
 import { aiErrorMessage, analyzeInvoice, hasGeminiApiKey, hasBuiltInGeminiApiKey, getGeminiApiKey, setUserGeminiApiKey } from '../services/gemini';
 import { compressImage, UnreadableImageError } from '../utils/imageUtils';
 import { toInvoiceDigits } from '../utils/invoiceInput';
+import { parseInvoiceList } from '../utils/invoiceList';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { removeHistoryItem, saveHistoryItem, saveInvoiceData, upsertTypedHistoryItem } from '../utils/storage';
 import { estimateNetPrize, OFFICIAL_CLAIM_INFO_URL } from '../utils/prize';
@@ -12,7 +13,9 @@ import { drawStatus, formatMonthDay, formatShortDate, getClaimablePeriods, getCl
 import { drawDayEvent } from '../utils/calendar';
 import { siteUrl } from '../utils/siteUrl';
 import { QrScannerModal } from './QrScannerModal';
+import BatchCheck from './BatchCheck';
 import CalendarLinks from './CalendarLinks';
+import ClaimPlaces from './ClaimPlaces';
 
 interface Props {
   winningNumbersList: WinningNumbers[];
@@ -60,6 +63,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   const [hasApiKey, setHasApiKey] = useState(() => hasGeminiApiKey());
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [aiKeyInput, setAiKeyInput] = useState(() => (hasBuiltInGeminiApiKey() ? '' : getGeminiApiKey()));
+  /** 一次對多張；text 是直接貼在輸入框的內容，沒有就是空的。null 表示沒有打開 */
+  const [batch, setBatch] = useState<{ text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const comparePeriods = getComparePeriods(winningNumbersList, selectedIndex);
@@ -188,6 +193,16 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
     setCheckedNumber('');
     setScannedData(null);
     inputRef.current?.focus();
+  };
+
+  /** 在輸入框貼上多個號碼時，改用「一次對多張」；只有一個號碼照原本的方式處理 */
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const text = e.clipboardData.getData('text');
+    if (parseInvoiceList(text).numbers.length < 2) return;
+    e.preventDefault();
+    setInputNum('');
+    setNotice(null);
+    setBatch({ text });
   };
 
   // 按 Enter 後全選號碼，下一張直接輸入即可取代
@@ -389,6 +404,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
               if (quickMode) handleQuickInput(value);
               else handleManualCheck(value);
             }}
+            onPaste={handlePaste}
             onFocus={(e) => e.currentTarget.select()}
             placeholder={!quickMode ? '輸入末 3 碼或完整 8 碼' : pendingWin ? '輸入完整 8 碼' : '輸入末 3 碼'}
             className="w-full text-center text-3xl font-mono tracking-widest py-4 rounded-xl border-2 border-indigo-100 focus:border-indigo-500 focus:ring focus:ring-indigo-200 transition-all outline-none text-gray-700 placeholder:text-xl placeholder:text-gray-500"
@@ -564,6 +580,12 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
         <span>連續對獎（輸入末 3 碼，沒中就直接打下一張；對中時再輸入完整 8 碼確認獎項）</span>
       </label>
 
+      {batch ? (
+        <BatchCheck winningNumbersList={winningNumbersList} selectedIndex={selectedIndex} pasted={batch} onClose={() => setBatch(null)} />
+      ) : (
+        <button type="button" onClick={() => setBatch({ text: '' })} className="block py-2 text-left text-sm text-gray-600 underline hover:text-gray-900">一次貼上多個號碼</button>
+      )}
+
       {/* AI 圖片辨識設定（正式版不內建金鑰時，使用者可填自己的金鑰） */}
       {!hasBuiltInGeminiApiKey() && (
         <div className="text-sm text-gray-600">
@@ -646,8 +668,10 @@ const ClaimInfo: React.FC<{ result: CheckResult }> = ({ result }) => {
       <p>・紙本發票、電子發票證明聯：帶著中獎發票與身分證件去領獎。</p>
       <p>・存在手機條碼的雲端發票：財政部會通知中獎，也可以設定自動匯款到帳戶。</p>
       {claim && <p>・領獎期間：{formatShortDate(claim.claimStart)} ～ {formatShortDate(claim.claimEnd)}</p>}
+      <div className="pt-2 font-bold text-gray-800">去哪裡領</div>
+      {result.mayBeHigher ? <p>・輸入完整 8 碼確認獎項後，會顯示領獎地點。</p> : <ClaimPlaces types={[result.prizeType]} />}
       <a href={OFFICIAL_CLAIM_INFO_URL} target="_blank" rel="noreferrer" className="inline-block py-1.5 text-indigo-600 underline">
-        領獎地點與規定請看財政部說明 ↗
+        領獎規定請看財政部說明 ↗
       </a>
     </div>
   );

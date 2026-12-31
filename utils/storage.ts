@@ -86,6 +86,15 @@ export const saveHistoryItem = (item: HistoryItem): HistoryItem[] => {
   return newHistory;
 };
 
+/** 一次新增多筆（貼上多個號碼時），順序和傳入的相同；規則和 saveHistoryItem 一樣 */
+export const saveHistoryItems = (items: HistoryItem[]) => {
+  const history = getHistory();
+  // 字軌不同、8 碼相同的發票在紀錄中是同一筆
+  const added = items.filter((item, index) => items.findIndex(other => isSameCheck(other, item)) === index);
+  const keep = history.filter(existing => !added.some(item => isSameCheck(existing, item)));
+  saveHistoryList(trimHistory([...added.map(item => keepClaimed(item, history)), ...keep]));
+};
+
 /** 一次最多存入幾筆中獎紀錄；兩期發票實際上不可能中這麼多張 */
 export const WIN_SAVE_LIMIT = 50;
 

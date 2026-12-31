@@ -666,18 +666,18 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
                         <tbody className="divide-y divide-gray-200 bg-white">
                             {scannedLog.slice(0, MAX_LISTED).map((item, idx) => (
                                 <tr key={idx} className={`hover:bg-gray-50 transition-colors ${item.check.isMatch ? "bg-red-50 hover:bg-red-100" : ""}`}>
-                                    <td className="hidden sm:table-cell px-4 py-3 text-gray-500 whitespace-nowrap text-xs">
+                                    <td className="hidden sm:table-cell px-4 py-3 text-gray-600 whitespace-nowrap text-xs">
                                         {formatDate(item.msg.internalDate)}
                                     </td>
                                     <td className="px-3 sm:px-4 py-3 text-gray-800">
                                         <span className="font-mono font-medium">{item.msg.fullNumber || item.msg.parsedNumber}</span>
                                         {/* 手機畫面窄，其他欄位放在號碼下方，結果才不會被擠到畫面外 */}
-                                        <div className="sm:hidden mt-0.5 text-xs text-gray-500 break-all">
+                                        <div className="sm:hidden mt-0.5 text-xs text-gray-600 break-all">
                                             {formatDate(item.msg.internalDate)}・{item.msg.subject}
                                             {item.msg.from && <span className="block">{item.msg.from}</span>}
                                         </div>
                                     </td>
-                                    <td className="hidden sm:table-cell px-4 py-3 text-gray-500 truncate max-w-[150px] text-xs">
+                                    <td className="hidden sm:table-cell px-4 py-3 text-gray-600 truncate max-w-[150px] text-xs">
                                         {item.msg.subject}
                                         {item.msg.from && <span className="block truncate" title={item.msg.from}>{item.msg.from}</span>}
                                     </td>
