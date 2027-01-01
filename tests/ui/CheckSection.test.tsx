@@ -467,7 +467,7 @@ describe('新一期開獎後的重新對獎提醒', () => {
       checkedPeriods: ['115年 05~06月'], result: checkInvoice('835', MAY_JUN),
     }]));
     renderSection();
-    expect(screen.getByRole('alert')).toHaveTextContent('其中 1 張中獎或疑似中獎：835（至少六獎）。請找出這些發票，輸入完整 8 碼確認獎項。');
+    expect(screen.getByRole('alert')).toHaveTextContent('其中 1 張中獎或疑似中獎：835（至少六獎）。835 還不確定是哪個獎，請找出發票，到「紀錄」按「輸入 8 碼」。');
   });
 });
 

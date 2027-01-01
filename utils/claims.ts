@@ -22,10 +22,19 @@ export interface UnclaimedSummary {
   notStarted: boolean;
 }
 
+/** 快到期（URGENT_DAYS 天內）又還沒領的中獎發票，回傳期限；包含還要輸入完整號碼確認的 */
+export const urgentDeadline = ({ result, claimedAt }: HistoryItem, now: Date = new Date()): Date | null => {
+  if (!result.isMatch || claimedAt || !result.period || isClaimExpired(result.period, now)) return null;
+  const end = getClaimWindow(result.period)?.claimEnd;
+  return end && daysUntil(end, now) <= URGENT_DAYS ? end : null;
+};
+
 /** 距離期限的說明，例如「剩 14 天」 */
 export const daysLeftText = (days: number): string => (days <= 0 ? '今天截止' : days === 1 ? '明天截止' : `剩 ${days} 天`);
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+const daysUntil = (end: Date, now: Date) => Math.round((startOfDay(end) - startOfDay(now)) / DAY_MS);
 
 /** 整理還沒領的中獎發票；沒有時回傳 null */
 export const summarizeUnclaimed = (history: HistoryItem[], now: Date = new Date()): UnclaimedSummary | null => {
@@ -38,7 +47,7 @@ export const summarizeUnclaimed = (history: HistoryItem[], now: Date = new Date(
     prizeTypes: [...new Set(unclaimed.map(item => item.result.prizeType))],
     claimStart: nearest.claimStart,
     claimEnd: nearest.claimEnd,
-    daysLeft: Math.round((startOfDay(nearest.claimEnd) - startOfDay(now)) / DAY_MS),
+    daysLeft: daysUntil(nearest.claimEnd, now),
     notStarted: now < nearest.claimStart,
   };
 };

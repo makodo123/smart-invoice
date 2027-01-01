@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import CheckSection from '../../components/CheckSection';
 import HistorySection from '../../components/HistorySection';
-import { WinningNumbers } from '../../types';
+import { HistoryItem, WinningNumbers } from '../../types';
 import { useRecheck } from '../../utils/useRecheck';
 import { useRecords } from '../../utils/useRecords';
 
@@ -9,11 +9,12 @@ import { useRecords } from '../../utils/useRecords';
 const CheckAndRecords: React.FC<{ winningNumbersList: WinningNumbers[]; selectedIndex: number; onRefresh?: () => void }> = (props) => {
   const { history, invoices } = useRecords();
   const { notice, recheck } = useRecheck(props.winningNumbersList);
+  const [confirmRequest, setConfirmRequest] = useState<{ item: HistoryItem } | null>(null);
   return (
     <>
       {notice && <p role="alert">{notice.text}</p>}
-      <CheckSection {...props} />
-      <HistorySection history={history} invoices={invoices} onRestored={recheck} />
+      <CheckSection {...props} confirmRequest={confirmRequest} />
+      <HistorySection history={history} invoices={invoices} onRestored={recheck} onConfirm={item => setConfirmRequest({ item })} />
     </>
   );
 };

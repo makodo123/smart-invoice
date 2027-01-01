@@ -1,15 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { WinningNumbers, CheckResult, PrizeType, InvoiceData } from '../types';
+import { WinningNumbers, CheckResult, HistoryItem, PrizeType, InvoiceData } from '../types';
 import { checkAgainstPeriods, needsFullNumber, pickBestResult, resultLabel } from '../utils/checkLogic';
 import { aiErrorMessage, analyzeInvoice, hasGeminiApiKey, hasBuiltInGeminiApiKey, getGeminiApiKey, setUserGeminiApiKey } from '../services/gemini';
 import { compressImage, UnreadableImageError } from '../utils/imageUtils';
 import { toInvoiceDigits } from '../utils/invoiceInput';
 import { MAX_LIST_LENGTH, parseInvoiceList } from '../utils/invoiceList';
 import { readLocal, writeLocal } from '../utils/localStore';
-import { removeHistoryItem, saveHistoryItem, saveInvoiceData, upsertTypedHistoryItem } from '../utils/storage';
+import { getHistory, removeHistoryItem, saveHistoryItem, saveInvoiceData, upsertTypedHistoryItem } from '../utils/storage';
 import { estimateNetPrize, OFFICIAL_CLAIM_INFO_URL } from '../utils/prize';
 import { decodeQRFromImage, NOT_INVOICE_QR_HINT, parseTaiwanInvoiceQR } from '../utils/qrScanner';
-import { drawStatus, formatMonthDay, formatShortDate, getClaimablePeriods, getClaimWindow, getComparePeriods, isClaimExpired, nextPeriodAfter, parseInvoiceDate } from '../utils/period';
+import { drawStatus, formatMonthDay, formatShortDate, getClaimablePeriods, getClaimWindow, getComparePeriods, isClaimExpired, keepInvoicesHint, nextPeriodAfter, parseInvoiceDate, shortPeriods } from '../utils/period';
 import { drawDayEvent } from '../utils/calendar';
 import { siteUrl } from '../utils/siteUrl';
 import { QrScannerModal } from './QrScannerModal';
@@ -24,6 +24,8 @@ interface Props {
   onRefresh?: () => void;
   /** 大於 0 時打開掃描視窗；每次從桌面圖示的捷徑開啟就會增加 */
   scanRequest?: number;
+  /** 在「紀錄」按下「輸入 8 碼」的那一筆；每次按都是新的物件 */
+  confirmRequest?: { item: HistoryItem } | null;
 }
 
 type Notice = { tone: 'info' | 'warn' | 'error'; text: string };
@@ -42,19 +44,30 @@ const isBigPrize = (res: CheckResult) =>
 // 連續對獎預設開啟；舊名稱（quick3_mode）的設定不沿用
 const QUICK_MODE_KEY = 'continuous_check_mode';
 
+/** 連續打字中間停超過這個時間，就當成另一張發票 */
+const STREAK_GAP_MS = 2500;
+/** 打滿 8 個數字後停這麼久，就問是不是同一張發票 */
+const STREAK_PAUSE_MS = 800;
+/** 沒有停頓、一個一個打進來的數字；historyIds 是其中每 3 碼存下的紀錄 */
+const EMPTY_STREAK = { digits: '', at: 0, historyIds: [] as string[] };
+
 const readQuickMode = () => readLocal(QUICK_MODE_KEY) !== 'false';
 
 /** 只和已過領獎期限的期別相同：不能領獎，不必再核對完整號碼 */
 const isExpiredMatch = (result: CheckResult | null): boolean =>
   Boolean(result?.isMatch && result.period && isClaimExpired(result.period));
 
-const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRefresh, scanRequest = 0 }) => {
+const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRefresh, scanRequest = 0, confirmRequest = null }) => {
   const [inputNum, setInputNum] = useState('');
   // 目前畫面上的對獎結果屬於哪個號碼（連續對獎時，輸入下一張的途中仍顯示上一張的結果）
   const [checkedNumber, setCheckedNumber] = useState('');
   const [quickMode, setQuickMode] = useState(readQuickMode);
   // 連續對獎：末 3 碼對中，等使用者輸入這張發票的完整 8 碼
   const [pendingWin, setPendingWin] = useState<{ number: string; historyId: string; periods: string[] } | null>(null);
+  // 連續對獎時直接打了完整 8 碼（被拆成末 3 碼各別對獎）：詢問是不是同一張發票
+  const [fullNumberPrompt, setFullNumberPrompt] = useState<{ number: string; historyIds: string[]; win: CheckResult | null } | null>(null);
+  const streak = useRef(EMPTY_STREAK);
+  const streakTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [results, setResults] = useState<CheckResult[]>([]);
   const [scannedData, setScannedData] = useState<InvoiceData | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -74,6 +87,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   /** 連續對獎輸入的號碼沒中：只顯示一行結果，不用大卡片 */
   const isPlainMiss = Boolean(quickMode && !scannedData && result && !result.isMatch && !result.periodUnknown);
   const upcoming = isReady ? nextPeriodAfter(winningNumbersList[0].period) : null;
+  const keepHint = isReady ? keepInvoicesHint(winningNumbersList[0].period) : null;
   const upcomingStatus = upcoming ? drawStatus(upcoming.drawDate) : null;
   // 開獎當天號碼通常下午才公布，當天仍提醒該期發票要等開獎
   const upcomingNotDrawn = upcomingStatus === 'upcoming' || upcomingStatus === 'today';
@@ -82,6 +96,24 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   useEffect(() => {
     if (scanRequest > 0 && isReady) setIsScannerOpen(true);
   }, [scanRequest, isReady]);
+
+  // 從「紀錄」按「輸入 8 碼」：等使用者輸入那張發票的完整號碼
+  useEffect(() => {
+    if (!confirmRequest) return;
+    const { item } = confirmRequest;
+    resetStreak();
+    setScannedData(null);
+    setNotice(null);
+    setInputNum('');
+    setCheckedNumber(item.number);
+    setResults([item.result]);
+    setPendingWin({ number: item.number, historyId: item.id, periods: item.result.period ? [item.result.period] : [] });
+    // 從「紀錄」切過來要等分頁顯示後才能移動游標
+    const timer = setTimeout(() => inputRef.current?.focus(), 100);
+    return () => clearTimeout(timer);
+  }, [confirmRequest]);
+
+  useEffect(() => () => clearTimeout(streakTimer.current), []);
 
   // 獎號更新或切換期別時重新對獎
   useEffect(() => {
@@ -114,14 +146,14 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
 
   // 一般模式：手動輸入停頓後自動存入歷史紀錄（掃描結果在掃描時就已存檔）
   useEffect(() => {
-    if (quickMode || scannedData || inputNum.length < 3 || !isReady) return;
+    if (quickMode || pendingWin || scannedData || inputNum.length < 3 || !isReady) return;
 
     const timer = setTimeout(() => {
       saveTypedNumber(inputNum, checkAgainstPeriods(inputNum, winningNumbersList, selectedIndex));
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [inputNum, winningNumbersList, selectedIndex, scannedData, quickMode]);
+  }, [inputNum, winningNumbersList, selectedIndex, scannedData, quickMode, pendingWin]);
 
   const handleManualCheck = (num: string) => {
     setInputNum(num);
@@ -136,6 +168,50 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
     }
   };
 
+  const resetStreak = () => {
+    clearTimeout(streakTimer.current);
+    streak.current = EMPTY_STREAK;
+    setFullNumberPrompt(null);
+  };
+
+  /**
+   * 連續對獎打滿 3 碼就清空，直接打完整 8 碼會被拆開、漏掉中獎。
+   * 所以另外記下連續打的數字，滿 8 個時用完整號碼對一次：對中馬上提示，沒中則等停頓時才問，不打擾一直打末 3 碼的人。
+   */
+  const trackStreak = (num: string) => {
+    clearTimeout(streakTimer.current);
+    const typedOne = num.length === inputNum.length + 1 && num.startsWith(inputNum);
+    if (!typedOne) {
+      streak.current = EMPTY_STREAK;
+      return;
+    }
+    const now = Date.now();
+    const previous = now - streak.current.at <= STREAK_GAP_MS ? streak.current : EMPTY_STREAK;
+    const digits = previous.digits + num.slice(-1);
+    const { historyIds } = previous;
+    streak.current = { digits, at: now, historyIds };
+    if (digits.length !== 8) return;
+    const best = pickBestResult(checkAgainstPeriods(digits, winningNumbersList, selectedIndex));
+    const win = best?.isMatch && !isExpiredMatch(best) ? best : null;
+    if (win) setFullNumberPrompt({ number: digits, historyIds, win });
+    else if (!pendingWin) streakTimer.current = setTimeout(() => setFullNumberPrompt({ number: digits, historyIds, win: null }), STREAK_PAUSE_MS);
+  };
+
+  /** 確定是同一張發票：刪掉拆開的紀錄，改成一般模式用完整號碼對獎 */
+  const acceptFullNumber = () => {
+    if (!fullNumberPrompt) return;
+    const { number, historyIds } = fullNumberPrompt;
+    const history = getHistory();
+    historyIds.filter(id => !history.find(item => item.id === id)?.claimedAt).forEach(removeHistoryItem);
+    resetStreak();
+    setPendingWin(null);
+    setQuickMode(false);
+    writeLocal(QUICK_MODE_KEY, 'false');
+    handleManualCheck(number);
+    setNotice({ tone: 'info', text: '已關閉「連續對獎」，可以直接輸入完整 8 碼。只想輸入末 3 碼時，再勾選「連續對獎」。' });
+    inputRef.current?.focus();
+  };
+
   /**
    * 連續對獎：輸入末 3 碼就對獎並記錄、清空輸入框。沒對中直接打下一張；
    * 對中（可能更高獎或疑似特別獎）時，等使用者輸入這張發票的完整 8 碼確認，再取代末 3 碼那筆紀錄；
@@ -145,6 +221,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   const handleQuickInput = (num: string) => {
     setScannedData(null);
     setNotice(null);
+    trackStreak(num);
     const complete = pendingWin ? num.length === 8 : num.length >= 3;
     if (!complete || !isReady) {
       setInputNum(num);
@@ -158,16 +235,20 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
 
     if (pendingWin) {
       if (!num.endsWith(pendingWin.number)) {
-        setNotice({ tone: 'warn', text: `完整號碼 ${num} 的末 3 碼是 ${num.slice(-3)}，和剛才對中的 ${pendingWin.number} 不同，請確認有沒有打錯。${pendingWin.number} 那筆仍保留在「紀錄」。` });
+        setNotice({ tone: 'warn', text: `完整號碼 ${num} 的末 ${pendingWin.number.length} 碼是 ${num.slice(-pendingWin.number.length)}，和剛才對中的 ${pendingWin.number} 不同，請確認有沒有打錯。${pendingWin.number} 那筆仍保留在「紀錄」。` });
       } else {
         removeHistoryItem(pendingWin.historyId);
       }
       recordQuickNumber(num, checks);
       setPendingWin(null);
+      resetStreak();
       return;
     }
 
     const historyId = recordQuickNumber(num, checks);
+    if (historyId) streak.current = { ...streak.current, historyIds: [...streak.current.historyIds, historyId] };
+    // 已經在打下一張：沒中的詢問收起來，對中的留到使用者處理
+    setFullNumberPrompt(prompt => (prompt?.win ? prompt : null));
     if (num.length === 3 && historyId && needsFullNumber(pickBestResult(checks))) {
       setPendingWin({
         number: num, historyId,
@@ -178,6 +259,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
 
   /** 手邊沒有發票可核對：末 3 碼那筆紀錄保留（至少六獎／請輸入 8 碼確認），繼續下一張 */
   const skipPendingWin = () => {
+    resetStreak();
     setPendingWin(null);
     setInputNum('');
     inputRef.current?.focus();
@@ -187,6 +269,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
     const next = !quickMode;
     setQuickMode(next);
     writeLocal(QUICK_MODE_KEY, String(next));
+    resetStreak();
     setInputNum('');
     setPendingWin(null);
     setResults([]);
@@ -226,6 +309,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   };
 
   const clearInput = () => {
+    resetStreak();
     setInputNum('');
     setPendingWin(null);
     setCheckedNumber('');
@@ -243,6 +327,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
     const best = pickBestResult(checks);
     // 連續對獎時輸入框留給下一張；號碼顯示在結果卡片上
     setInputNum(quickMode ? '' : data.invoiceNumber);
+    resetStreak();
     setPendingWin(null);
     setCheckedNumber(data.invoiceNumber);
     setScannedData(data);
@@ -406,12 +491,12 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
             value={inputNum}
             onChange={(e) => {
               const value = toInvoiceDigits(e.target.value);
-              if (quickMode) handleQuickInput(value);
+              if (quickMode || pendingWin) handleQuickInput(value);
               else handleManualCheck(value);
             }}
             onPaste={handlePaste}
             onFocus={(e) => e.currentTarget.select()}
-            placeholder={!quickMode ? '輸入末 3 碼或完整 8 碼' : pendingWin ? '輸入完整 8 碼' : '輸入末 3 碼'}
+            placeholder={pendingWin ? '輸入完整 8 碼' : quickMode ? '輸入末 3 碼' : '輸入末 3 碼或完整 8 碼'}
             className="w-full text-center text-3xl font-mono tracking-widest py-4 rounded-xl border-2 border-indigo-100 focus:border-indigo-500 focus:ring focus:ring-indigo-200 transition-all outline-none text-gray-700 placeholder:text-xl placeholder:text-gray-500"
             disabled={!isReady || isScanning}
           />
@@ -432,21 +517,42 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
 
         {/* 連續對獎的結果與提示。朗讀區域一直存在，內容變動時報讀軟體才會唸；沒有內容時抵消多出來的間距 */}
         <div aria-live="polite" className="empty:-mb-3 md:col-span-2 md:row-start-2">
-        {quickMode && pendingWin ? (
+        {pendingWin ? (
           <div className="p-3 rounded-lg border-2 border-amber-300 bg-amber-50 text-amber-900 text-base flex items-center justify-between gap-3">
             <span>
-              末 3 碼 <span className="font-mono font-bold">{pendingWin.number}</span> 對中了！請輸入這張發票的<span className="font-bold">完整 8 碼</span>確認獎項。
+              末 {pendingWin.number.length} 碼 <span className="font-mono font-bold">{pendingWin.number}</span> 對中了！請輸入這張發票的<span className="font-bold">完整 8 碼</span>確認獎項。
             </span>
             <button type="button" onClick={skipPendingWin} className="shrink-0 py-1.5 underline font-medium">先略過</button>
           </div>
         ) : quickMode && result && checkedNumber ? (
-          <p
+          <div
             className={`px-3 py-2.5 rounded-lg text-base ${result.isMatch && !isExpiredMatch(result) ? 'bg-red-50 text-red-700 font-bold' : 'bg-gray-50 text-gray-600'}`}
           >
+            <p>
             {checkedNumber.length === 3 ? '末 3 碼' : '號碼'} <span className="font-mono font-bold">{checkedNumber}</span>：
             {isExpiredMatch(result) ? `只和已過領獎期限的 ${result.period} 相同` : resultLabel(result)}・已記錄
-          </p>
+            </p>
+            {isPlainMiss && (
+              <p className="mt-0.5 text-sm">
+                比對了 {shortPeriods(results.map(item => item.period))}。{keepHint && <span className="font-bold text-amber-800">{keepHint}</span>}
+              </p>
+            )}
+          </div>
         ) : null}
+        {fullNumberPrompt && (
+          <div className={`mt-2 p-3 rounded-lg border text-sm ${fullNumberPrompt.win ? 'bg-amber-50 text-amber-900 border-amber-300' : 'bg-blue-50 text-blue-800 border-blue-200'}`}>
+            <p>
+              剛才連續輸入的 <span className="font-mono font-bold">{fullNumberPrompt.number}</span> 是同一張發票嗎？
+              {fullNumberPrompt.win
+                ? <span className="font-bold">用完整號碼對，是「{resultLabel(fullNumberPrompt.win)}」！</span>
+                : '「連續對獎」每 3 碼算一張，完整號碼會被拆開。'}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-x-4">
+              <button type="button" onClick={acceptFullNumber} className="py-1.5 font-bold underline">是，用完整 8 碼對獎</button>
+              <button type="button" onClick={resetStreak} className="py-1.5 underline">不是，繼續輸入末 3 碼</button>
+            </div>
+          </div>
+        )}
         </div>
 
         <div className="flex gap-2 md:col-start-2 md:row-start-1">

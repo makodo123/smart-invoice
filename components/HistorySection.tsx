@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { HistoryItem, InvoiceData } from '../types';
-import { resultLabel, shortResultLabel } from '../utils/checkLogic';
-import { canMarkClaimed } from '../utils/claims';
+import { needsFullNumber, resultLabel, shortResultLabel } from '../utils/checkLogic';
+import { canMarkClaimed, urgentDeadline } from '../utils/claims';
 import { isCloudPrize } from '../utils/cloudPrizes';
 import { exportToCSV } from '../utils/export';
-import { isClaimExpired } from '../utils/period';
+import { formatMonthDay, isClaimExpired } from '../utils/period';
 import { clearHistory, clearInvoiceData, removeHistoryItem, setHistoryClaimed } from '../utils/storage';
 import BackupSection from './BackupSection';
 import UnclaimedReminder from './UnclaimedReminder';
@@ -16,6 +16,8 @@ interface Props {
   invoices: InvoiceData[];
   /** 還原備份後，用目前的獎號重新對獎 */
   onRestored: () => void;
+  /** 只有末幾碼的中獎紀錄，要輸入完整號碼確認 */
+  onConfirm: (item: HistoryItem) => void;
 }
 
 /** 一次列出幾筆；紀錄很多時不必捲很長才看得到備份 */
@@ -28,6 +30,13 @@ const formatHistoryTime = (timestamp: number) => `${formatHistoryDate(timestamp)
 /** 對獎的期別；還沒有獎號時註明 */
 const periodLabel = ({ result }: HistoryItem): string =>
   result.period ?? (result.awaitingDraw ? `${result.awaitingDraw.period}（尚無獎號）` : '');
+
+/** 只有末幾碼、還不知道中哪個獎 */
+const canConfirm = (item: HistoryItem): boolean => needsFullNumber(item.result) && item.number.length < 8 && !item.claimedAt;
+
+/** 已過期又沒領的不能再領，不顯示「標記已領」；已經標記的仍可取消 */
+const canShowClaimButton = (item: HistoryItem): boolean =>
+  canMarkClaimed(item) && Boolean(item.claimedAt || !item.result.period || !isClaimExpired(item.result.period));
 
 const BADGE_CLASS = 'max-w-full px-3 py-1 rounded-full text-xs';
 
@@ -42,7 +51,7 @@ const ResultBadge: React.FC<{ item: HistoryItem }> = ({ item }) => {
 };
 
 /** 「紀錄」分頁：領獎提醒、歷史紀錄、匯出、備份與還原 */
-const HistorySection: React.FC<Props> = ({ history, invoices, onRestored }) => {
+const HistorySection: React.FC<Props> = ({ history, invoices, onRestored, onConfirm }) => {
   const [confirmClear, setConfirmClear] = useState(false);
   const [winsOnly, setWinsOnly] = useState(false);
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -107,7 +116,9 @@ const HistorySection: React.FC<Props> = ({ history, invoices, onRestored }) => {
         {winsOnly && history.length > 0 && visible.length === 0 && (
           <p className="text-center text-sm text-gray-500 py-4">目前沒有中獎紀錄</p>
         )}
-        {visible.slice(0, limit).map(item => (
+        {visible.slice(0, limit).map(item => {
+          const deadline = urgentDeadline(item);
+          return (
           <div key={item.id} data-record className="bg-gray-50 pl-3 pr-1 py-2 rounded-lg">
             {/* 第一行：號碼、結果、刪除；第二行：期別與日期、標記已領。一般字體大小都不換行，方便往下看 */}
             <div className="flex flex-wrap items-center gap-x-2">
@@ -124,13 +135,30 @@ const HistorySection: React.FC<Props> = ({ history, invoices, onRestored }) => {
                 ✕
               </button>
             </div>
-            <div className="pr-2 pb-1 flex flex-wrap items-center gap-x-2 text-xs text-gray-500">
+            <div className="pr-2 pb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500">
               <span className="mr-auto" title={formatHistoryTime(item.timestamp)}>
-                {periodLabel(item) && `${periodLabel(item)}・`}{formatHistoryDate(item.timestamp)}
-                <span className="hidden sm:inline"> {formatHistoryClock(item.timestamp)}</span>
-                <span className="hidden min-[360px]:inline"> 對獎</span>
+                {periodLabel(item) && `${periodLabel(item)}・`}
+                {/* 快到期的改寫截止日，比對獎日期重要 */}
+                {deadline ? <span className="font-bold text-amber-800">{formatMonthDay(deadline)} 截止</span> : (
+                  <>
+                    {formatHistoryDate(item.timestamp)}
+                    <span className="hidden sm:inline"> {formatHistoryClock(item.timestamp)}</span>
+                    <span className="hidden min-[360px]:inline"> 對獎</span>
+                  </>
+                )}
               </span>
-              {canMarkClaimed(item) && (
+              <span className="ml-auto flex gap-2">
+              {canConfirm(item) && (
+                <button
+                  type="button"
+                  onClick={() => onConfirm(item)}
+                  className="shrink-0 px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50 text-sm font-medium transition-colors"
+                  aria-label={`輸入 ${item.number} 的完整 8 碼`}
+                >
+                  輸入 8 碼
+                </button>
+              )}
+              {canShowClaimButton(item) && (
                 <button
                   type="button"
                   onClick={() => setHistoryClaimed(item.id, !item.claimedAt)}
@@ -142,12 +170,14 @@ const HistorySection: React.FC<Props> = ({ history, invoices, onRestored }) => {
                   {item.claimedAt ? '取消已領' : '標記已領'}
                 </button>
               )}
+              </span>
             </div>
             {item.recheckedAt && (
               <p className="pb-1 text-xs text-indigo-700">新一期開獎後已重新對獎（{formatHistoryTime(item.recheckedAt)}）</p>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
       {visible.length > limit && (
         <button type="button" onClick={() => setLimit(limit + PAGE_SIZE)} className="mt-3 w-full py-2.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-medium">

@@ -3,7 +3,7 @@ import { checkCloudInvoices, CloudCheck } from '../services/cloudCheck';
 import { CheckResult, HistoryItem, WinningNumbers } from '../types';
 import { checkAgainstPeriods, pickBestResult, resultLabel } from '../utils/checkLogic';
 import { MAX_LIST_LENGTH, parseInvoiceList, ParsedInvoiceList } from '../utils/invoiceList';
-import { getClaimablePeriods, isClaimExpired } from '../utils/period';
+import { getClaimablePeriods, getComparePeriods, isClaimExpired, keepInvoicesHint, shortPeriods } from '../utils/period';
 import { saveHistoryItems, saveWins } from '../utils/storage';
 
 /** 紀錄最多 300 筆，一次對太多會擠掉其他紀錄 */
@@ -120,6 +120,12 @@ const BatchCheck: React.FC<Props> = ({ winningNumbersList, selectedIndex, pasted
             共 {rows.length} 張：中獎 {wins.length} 張{uncertain.length > 0 && `、要確認 ${uncertain.length} 張`}、沒中 {others.length} 張。
           </p>
         )}
+        {others.length > 0 && (
+          <p className="mt-1">
+            比對了 {shortPeriods(getComparePeriods(winningNumbersList, selectedIndex).map(item => item.period))}。
+            <span className="font-bold text-amber-800">{keepInvoicesHint(winningNumbersList[0].period)}</span>
+          </p>
+        )}
         {outcome && outcome.skipped > 0 && <p className="mt-1 text-amber-800">一次最多對 {MAX_NUMBERS} 張，最後 {outcome.skipped} 張還沒對，請分次貼上。</p>}
       </div>
 
@@ -127,7 +133,7 @@ const BatchCheck: React.FC<Props> = ({ winningNumbersList, selectedIndex, pasted
         <div className="mt-2 space-y-2">
           {wins.length + uncertain.length > 0 && <ResultList rows={[...wins, ...uncertain]} highlight />}
           {uncertain.length + wins.filter(row => row.result.mayBeHigher).length > 0 && (
-            <p>只有部分號碼的，請在上方輸入完整 8 碼確認獎項。</p>
+            <p>只有末幾碼的，請到「紀錄」按「輸入 8 碼」，確認中了哪個獎。</p>
           )}
           {others.length > 0 && (
             <details>

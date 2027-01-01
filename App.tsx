@@ -9,7 +9,7 @@ import RecordSummary from './components/RecordSummary';
 import TabBar from './components/TabBar';
 import UnsavedWarning from './components/UnsavedWarning';
 import GmailCheckSection from './components/GmailCheckSection';
-import { WinningNumbers } from './types';
+import { HistoryItem, WinningNumbers } from './types';
 import { summarizeUnclaimed } from './utils/claims';
 import { isMobile, useInstallMode } from './utils/install';
 import { readLocal, removeLocal, writeLocal } from './utils/localStore';
@@ -35,6 +35,7 @@ const App: React.FC = () => {
   const [offlineNotice, setOfflineNotice] = useState<{ source: Exclude<WinningNumbersSource, 'live'>; fetchedAt: number | null } | null>(null);
   const { tab, selectTab, scanRequest, barcodeRequest } = useTab();
   const [showBarcode, setShowBarcode] = useState(false);
+  const [confirmRequest, setConfirmRequest] = useState<{ item: HistoryItem } | null>(null);
   const installMode = useInstallMode();
   const [showInstallCard, setShowInstallCard] = useState(() => isMobile() && !readLocal(INSTALL_DISMISSED_KEY));
   const { history, invoices } = useRecords();
@@ -230,7 +231,7 @@ const App: React.FC = () => {
 
         {/* 切換分頁時只隱藏、不移除：輸入到一半的號碼、進行中的 Gmail 掃描都會保留 */}
         <div hidden={tab !== 'check'}>
-          <CheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} onRefresh={() => loadData(true)} scanRequest={scanRequest} />
+          <CheckSection winningNumbersList={winningNumbersList} selectedIndex={visibleIndex} onRefresh={() => loadData(true)} scanRequest={scanRequest} confirmRequest={confirmRequest} />
           <UnsavedWarning />
           <RecordSummary history={history} onOpen={() => selectTab('records')} />
           <CloudPrizeSection winningNumbersList={winningNumbersList} />
@@ -263,7 +264,7 @@ const App: React.FC = () => {
         </div>
 
         <div hidden={tab !== 'records'}>
-          <HistorySection history={history} invoices={invoices} onRestored={recheck} />
+          <HistorySection history={history} invoices={invoices} onRestored={recheck} onConfirm={(item) => { selectTab('check'); setConfirmRequest({ item }); }} />
         </div>
 
         <BarcodeModal isOpen={showBarcode} onClose={() => setShowBarcode(false)} />

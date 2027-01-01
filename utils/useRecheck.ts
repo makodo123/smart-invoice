@@ -30,13 +30,14 @@ export const useRecheck = (winningNumbersList: WinningNumbers[]) => {
     })));
     if (changed.length === 0) return;
     const winners = changed.filter(item => item.result.isMatch);
+    const partial = winners.filter(item => needsFullNumber(item.result));
     const names = winners.slice(0, 3).map(item => `${item.number}（${resultLabel(item.result)}）`).join('、');
     setNotice({
       hasWinners: winners.length > 0,
       text: `新一期獎號已公布，已為 ${changed.length} 筆歷史紀錄重新對獎` + (winners.length > 0
         ? `，其中 ${winners.length} 張中獎或疑似中獎：${names}${winners.length > 3 ? ' 等' : ''}。`
           // 只有末幾碼的紀錄要找出發票、輸入完整號碼，才知道實際獎項
-          + (winners.some(item => needsFullNumber(item.result)) ? '請找出這些發票，輸入完整 8 碼確認獎項。' : '')
+          + (partial.length > 0 ? `${partial.slice(0, 3).map(item => item.number).join('、')}${partial.length > 3 ? ' 等' : ''} 還不確定是哪個獎，請找出發票，到「紀錄」按「輸入 8 碼」。` : '')
         : '，皆未中獎。'),
     });
   };

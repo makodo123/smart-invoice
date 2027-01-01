@@ -158,6 +158,19 @@ export const drawStatus = (drawDate: Date, now: Date = new Date()): DrawStatus =
   return now < drawDate ? 'upcoming' : 'drawn';
 };
 
+/** 已公布的最新一期之後的發票還不能對獎，提醒先留著，不要因為「未中獎」就丟掉 */
+export const keepInvoicesHint = (latestPeriod: string, now: Date = new Date()): string | null => {
+  const upcoming = nextPeriodAfter(latestPeriod);
+  if (!upcoming) return null;
+  return drawStatus(upcoming.drawDate, now) === 'drawn'
+    ? `${upcoming.monthsLabel}的發票還沒有獎號，請先留著。`
+    : `${upcoming.monthsLabel}的發票 ${formatMonthDay(upcoming.drawDate)} 才開獎，請先留著。`;
+};
+
+/** 比對的期別，同一行要放得下所以省略年份，例如「09~10月、07~08月」 */
+export const shortPeriods = (periods: (string | undefined)[]): string =>
+  periods.flatMap(period => (period ? [period.replace(/^\d+年\s*/, '')] : [])).join('、');
+
 /** Gmail 掃描時，期別結束後多收幾天的信（月底開立、隔天才寄到的發票） */
 export const SCAN_GRACE_DAYS = 2;
 
