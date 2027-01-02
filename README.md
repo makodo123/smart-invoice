@@ -1,12 +1,12 @@
 # 統一發票智慧對獎
 
-> 輸入號碼、掃描電子發票 QR Code，或授權讀取 Gmail 的電子發票通知信，自動和財政部開獎號碼比對。支援一般獎項與雲端發票專屬獎，提醒開獎與領獎期限，並可安裝到手機桌面離線使用。
+> 輸入號碼、掃描電子發票 QR Code，或授權讀取 Gmail 的電子發票通知信，自動和財政部開獎號碼比對。支援一般獎項與雲端發票專屬獎，提醒開獎與領獎期限，告訴你去哪裡領獎；也能顯示手機條碼，並可安裝到手機桌面離線使用。
 
 網站：<https://makodo123.github.io/smart-invoice/>（免註冊，可以安裝到手機桌面）
 
 | 對獎 | 獎號 | 紀錄 |
 |:---:|:---:|:---:|
-| <img src="public/screenshot-check.png" width="240" alt="對獎分頁：輸入末 3 碼或掃描 QR Code"> | <img src="public/screenshot-numbers.png" width="240" alt="獎號分頁：各獎項號碼與領獎期間"> | <img src="public/screenshot-records.png" width="240" alt="紀錄分頁：歷史紀錄與領獎提醒"> |
+| <img src="public/screenshot-check.png" width="240" alt="對獎分頁：輸入末 3 碼或掃描 QR Code"> | <img src="public/screenshot-numbers.png" width="240" alt="獎號分頁：各獎項號碼與領獎期間"> | <img src="public/screenshot-records.png" width="240" alt="紀錄分頁：歷史紀錄、領獎提醒與領獎地點"> |
 
 ---
 
@@ -18,7 +18,7 @@
 
 ## 功能
 
-網站分成四個分頁：**對獎**（輸入號碼、掃描、雲端發票專屬獎）、**獎號**、**Gmail**、**紀錄**。手機的分頁列在畫面底部，切換時不會中斷輸入或進行中的 Gmail 掃描。
+網站分成四個分頁：**對獎**（輸入號碼、掃描、雲端發票專屬獎）、**獎號**、**Gmail**、**紀錄**；右上角是**手機條碼**。手機的分頁列在畫面底部，切換時不會中斷輸入或進行中的 Gmail 掃描。
 
 ### 輸入號碼對獎
 
@@ -147,7 +147,7 @@ npm run dev
 
 開啟 <http://localhost:3000/smart-invoice/>。開發伺服器只接受本機連線（開發模式的程式含有你的 Gemini 金鑰）；要讓同一個 Wi-Fi 的手機連進來測試時，改用 `npm run dev -- --host`。
 
-> **Gemini 金鑰安全性**：打包進前端的金鑰任何人都能從網頁原始碼取得，所以 `npm run build` 預設**不會**把 `GEMINI_API_KEY` 打包進去（`npm run dev` 仍會使用）。正式版的使用者可以在「快速對獎」區塊自行輸入自己的金鑰（只存在該瀏覽器）。若已在 Google Cloud 限制金鑰可用的網域，仍想打包進去，請設定 `GEMINI_EMBED_KEY=true`。
+> **Gemini 金鑰安全性**：打包進前端的金鑰任何人都能從網頁原始碼取得，所以 `npm run build` 預設**不會**把 `GEMINI_API_KEY` 打包進去（`npm run dev` 仍會使用）。正式版的使用者可以輸入自己的金鑰（只存在該瀏覽器）：上傳的照片讀不到 QR Code 時，「快速對獎」會出現啟用 AI 圖片辨識的選項。若已在 Google Cloud 限制金鑰可用的網域，仍想打包進去，請設定 `GEMINI_EMBED_KEY=true`。
 
 ### Gmail 自動對獎設定
 
@@ -194,6 +194,7 @@ npm test
 | `tests/backupAndCalendar.test.ts` | 備份與還原（包含被改過的檔案）、已領獎標記、行事曆檔案 |
 | `tests/cloudPrizes.test.ts` | 雲端發票專屬獎的比對、下載與官方清單轉換 |
 | `tests/robustness.test.ts` | 儲存空間不足、資料損壞、獎號較晚更新、惡意信件、AI 錯誤說明 |
+| `tests/geminiApi.test.ts` | 送給 Gemini 的內容、回應解析與錯誤說明（使用模擬的 Gemini） |
 | `tests/winningFeed.test.ts` | 多個獎號來源時採用最新一期 |
 | `tests/qrPhoto.test.ts` | 照片同時拍到左右兩個 QR Code |
 | `tests/pdfInvoices.test.ts` | PDF 附件，包含有密碼的帳單與惡意 PDF |
