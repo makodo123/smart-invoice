@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { WinningNumbers, CheckResult, HistoryItem, PrizeType, InvoiceData } from '../types';
 import { checkAgainstPeriods, needsFullNumber, pickBestResult, resultLabel } from '../utils/checkLogic';
-import { aiErrorMessage, analyzeInvoice, hasGeminiApiKey, hasBuiltInGeminiApiKey, getGeminiApiKey, setUserGeminiApiKey } from '../services/gemini';
+import { aiErrorMessage, analyzeInvoice, hasGeminiApiKey, hasBuiltInGeminiApiKey, getGeminiApiKey, isGeminiKeyFormat, setUserGeminiApiKey } from '../services/gemini';
 import { toFullInvoiceNumber } from '../utils/cloudPrizes';
 import { compressImage, UnreadableImageError } from '../utils/imageUtils';
 import { toInvoiceDigits } from '../utils/invoiceInput';
@@ -478,6 +478,11 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   };
 
   const saveAiKey = () => {
+    if (aiKeyInput.trim() && !isGeminiKeyFormat(aiKeyInput)) {
+      setNotice({ tone: 'warn', text: '金鑰格式不對，只會有英文、數字和符號。請從 Google AI Studio 重新複製，再貼上一次。' });
+      return;
+    }
+    setNotice(null);
     setUserGeminiApiKey(aiKeyInput);
     setHasApiKey(hasGeminiApiKey());
     setShowAiSettings(false);

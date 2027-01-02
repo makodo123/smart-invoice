@@ -51,3 +51,23 @@ test('沒有金鑰時不送出任何東西', async () => {
   await expect(analyzeInvoice('QUJD')).resolves.toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+test('AI 傳回格式不對的內容時，不採用那個欄位', async () => {
+  const analyze = (value: unknown) => { mockFetch(answer({ text: typeof value === 'string' ? value : JSON.stringify(value) })); return analyzeInvoice('QUJD'); };
+  const base = { invoiceNumber: 'AB12345678', amount: 120 };
+  await expect(analyze({ ...base, storeName: { name: '商店' }, date: 20261005 })).resolves.toEqual({ invoiceNumber: '12345678', fullNumber: 'AB12345678', amount: 120, date: '', storeName: undefined });
+  await expect(analyze({ ...base, storeName: '店'.repeat(1000) })).resolves.toMatchObject({ storeName: '店'.repeat(100) });
+  await expect(analyze('{"invoiceNumber":"AB12345678","amount":1e999}')).resolves.toMatchObject({ amount: 0 });
+  for (const value of ['null', '5', '[]']) await expect(analyze(value)).resolves.toBeNull();
+  mockFetch(reply({ candidates: [{ content: { parts: 'text' } }] }));
+  await expect(analyzeInvoice('QUJD')).resolves.toBeNull();
+});
+
+test('金鑰格式不對：說明是金鑰的問題，不送出', async () => {
+  for (const key of ['金鑰', 'abc def', 'a\nb']) {
+    setUserGeminiApiKey(key);
+    const fetchMock = mockFetch(answer());
+    expect(aiErrorMessage(await analyzeInvoice('QUJD').catch(error => error))).toContain('金鑰無效');
+    expect(fetchMock).not.toHaveBeenCalled();
+  }
+});

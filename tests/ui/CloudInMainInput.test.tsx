@@ -108,7 +108,11 @@ describe('AI 圖片辨識的設定', () => {
     await upload();
     expect(screen.getByRole('alert')).toHaveTextContent('可以在下方啟用 AI 圖片辨識');
     fireEvent.click(link()!);
-    fireEvent.change(screen.getByLabelText('Gemini API 金鑰'), { target: { value: 'my-key' } });
+    fireEvent.change(screen.getByLabelText('Gemini API 金鑰'), { target: { value: '我的金鑰' } });
+    fireEvent.click(screen.getByRole('button', { name: '儲存' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('金鑰格式不對');
+    expect(localStorage.getItem('gemini_api_key')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Gemini API 金鑰'), { target: { value: ' my-key ' } });
     fireEvent.click(screen.getByRole('button', { name: '儲存' }));
     expect(link()).toHaveTextContent('已啟用');
   });

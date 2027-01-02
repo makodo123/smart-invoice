@@ -16,6 +16,9 @@ export const getGeminiApiKey = (): string => {
 export const hasBuiltInGeminiApiKey = (): boolean =>
   Boolean((process.env.API_KEY || process.env.GEMINI_API_KEY || '').trim());
 
+/** 金鑰只有英數與符號；誤貼中文或多行文字時瀏覽器無法送出，會被誤認為網路問題 */
+export const isGeminiKeyFormat = (key: string): boolean => /^[\x21-\x7e]+$/.test(key.trim());
+
 export const setUserGeminiApiKey = (key: string) => {
   if (key.trim()) writeLocal(GEMINI_KEY_STORAGE, key.trim());
   else removeLocal(GEMINI_KEY_STORAGE);
@@ -273,6 +276,8 @@ export const aiErrorMessage = (error: unknown): string => {
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent';
 const GEMINI_TIMEOUT_MS = 60_000;
+/** 商家名稱等文字最多保留幾個字 */
+const MAX_AI_TEXT = 100;
 
 const GEMINI_PROMPT = '請分析這張台灣統一發票，並提取：發票號碼(8碼)、日期(YYYY/MM/DD)、總金額(數字)、商家名稱。找不到發票號碼或總金額時，該欄位填 null。';
 
@@ -302,6 +307,7 @@ class GeminiError extends Error {
 
 /** 直接呼叫 Gemini API，回傳它產生的文字；沒有內容（例如被安全機制擋下）時是空字串 */
 const askGemini = async (jpegBase64: string): Promise<string> => {
+  if (!isGeminiKeyFormat(getGeminiApiKey())) throw new GeminiError('API key format is not valid', 400);
   const response = await fetch(GEMINI_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': getGeminiApiKey() },
@@ -313,8 +319,9 @@ const askGemini = async (jpegBase64: string): Promise<string> => {
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new GeminiError(data?.error?.message ?? `HTTP ${response.status}`, response.status);
-  const parts: { text?: string; thought?: boolean }[] = data?.candidates?.[0]?.content?.parts ?? [];
-  return parts.filter(part => !part.thought).map(part => part.text ?? '').join('');
+  const parts: unknown = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts.filter(part => typeof part?.text === 'string' && !part.thought).map(part => part.text).join('');
 };
 
 /**
@@ -330,16 +337,18 @@ export const analyzeInvoice = async (jpegBase64: string): Promise<InvoiceData | 
   const text = await askGemini(jpegBase64);
   if (!text) return null;
 
-  const data = JSON.parse(text) as Partial<InvoiceData>;
+  // 內容由 AI 產生，格式不能完全相信：型別不對的欄位不採用，避免畫面無法顯示
+  const data = JSON.parse(text) as Record<string, unknown> | null;
+  if (!data || typeof data !== 'object') return null;
   const number = normalizeAiInvoiceNumber(data.invoiceNumber);
   if (!number) return null;
 
   // 找不到金額時用 0，與 QR Code 解析一致（畫面會顯示「無紀錄」）
   return {
     ...number,
-    amount: typeof data.amount === 'number' ? data.amount : 0,
+    amount: typeof data.amount === 'number' && Number.isFinite(data.amount) ? data.amount : 0,
     // 讀不懂的日期不採用，改為比對最近兩期
-    date: data.date && parseInvoiceDate(data.date) ? data.date : '',
-    storeName: data.storeName || undefined,
+    date: typeof data.date === 'string' && parseInvoiceDate(data.date) ? data.date.slice(0, MAX_AI_TEXT) : '',
+    storeName: typeof data.storeName === 'string' ? data.storeName.trim().slice(0, MAX_AI_TEXT) || undefined : undefined,
   };
 };
