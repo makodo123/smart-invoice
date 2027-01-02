@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { WinningNumbers, CheckResult, HistoryItem, PrizeType, InvoiceData } from '../types';
 import { checkAgainstPeriods, needsFullNumber, pickBestResult, resultLabel } from '../utils/checkLogic';
 import { aiErrorMessage, analyzeInvoice, hasGeminiApiKey, hasBuiltInGeminiApiKey, getGeminiApiKey, setUserGeminiApiKey } from '../services/gemini';
+import { toFullInvoiceNumber } from '../utils/cloudPrizes';
 import { compressImage, UnreadableImageError } from '../utils/imageUtils';
 import { toInvoiceDigits } from '../utils/invoiceInput';
 import { MAX_LIST_LENGTH, parseInvoiceList } from '../utils/invoiceList';
@@ -16,6 +17,7 @@ import { QrScannerModal } from './QrScannerModal';
 import BatchCheck from './BatchCheck';
 import CalendarLinks from './CalendarLinks';
 import ClaimPlaces from './ClaimPlaces';
+import CloudCheckLine from './CloudCheckLine';
 
 interface Props {
   winningNumbersList: WinningNumbers[];
@@ -78,6 +80,13 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   const [aiKeyInput, setAiKeyInput] = useState(() => (hasBuiltInGeminiApiKey() ? '' : getGeminiApiKey()));
   /** 一次對多張；text 是直接貼在輸入框的內容，沒有就是空的。null 表示沒有打開 */
   const [batch, setBatch] = useState<{ text: string } | null>(null);
+  /** 輸入的號碼有英文字軌：除了一般獎項，也要比對雲端發票專屬獎 */
+  const [cloudNumber, setCloudNumber] = useState<string | null>(null);
+  const [cloudWon, setCloudWon] = useState(false);
+  /** 打字時先打的 2 個英文字；接下來要等打滿 8 碼才對獎 */
+  const [typedPrefix, setTypedPrefix] = useState('');
+  /** 上傳的照片沒有 QR Code，這時才需要 AI 辨識 */
+  const [photoWithoutQr, setPhotoWithoutQr] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const comparePeriods = getComparePeriods(winningNumbersList, selectedIndex);
@@ -101,6 +110,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   useEffect(() => {
     if (!confirmRequest) return;
     const { item } = confirmRequest;
+    startCloudCheck(null);
     resetStreak();
     setScannedData(null);
     setNotice(null);
@@ -166,6 +176,41 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
       setResults([]);
       setCheckedNumber('');
     }
+  };
+
+  const startCloudCheck = (fullNumber: string | null) => {
+    setCloudNumber(fullNumber);
+    setCloudWon(false);
+    setTypedPrefix('');
+  };
+
+  const handleInputChange = (raw: string) => {
+    const num = toInvoiceDigits(raw);
+    const letters = raw.normalize('NFKC').match(/[A-Za-z]/g)?.join('').toUpperCase() ?? '';
+    // 貼上「EJ00039256」：英文字軌不顯示在輸入框，但要留下來比對專屬獎
+    const pasted = letters && num.length === 8 ? toFullInvoiceNumber(raw) : null;
+    // 一個一個打：每次只會多一個英文字，記下最後兩個
+    const prefix = letters && !num ? (typedPrefix + letters).slice(-2) : num && typedPrefix.length === 2 ? typedPrefix : '';
+    const typed = prefix.length === 2 && num.length === 8 ? prefix + num : null;
+    const holding = prefix.length === 2 && num.length < 8;
+    if (pasted || typed) startCloudCheck(pasted ?? typed);
+    else {
+      // 連續對獎打下一張的途中，保留上一張的專屬獎結果
+      const startsNewCheck = holding || !quickMode || (pendingWin ? num.length === 8 : num.length >= 3);
+      if (startsNewCheck) startCloudCheck(null);
+      setTypedPrefix(prefix);
+    }
+
+    if (holding) {
+      // 知道是完整號碼，不能每 3 碼就拆開對獎
+      resetStreak();
+      setScannedData(null);
+      setNotice(null);
+      setResults([]);
+      setCheckedNumber('');
+      setInputNum(num);
+    } else if (quickMode || pendingWin) handleQuickInput(num);
+    else handleManualCheck(num);
   };
 
   const resetStreak = () => {
@@ -269,6 +314,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
     const next = !quickMode;
     setQuickMode(next);
     writeLocal(QUICK_MODE_KEY, String(next));
+    startCloudCheck(null);
     resetStreak();
     setInputNum('');
     setPendingWin(null);
@@ -290,6 +336,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
     e.preventDefault();
     setInputNum('');
     setNotice(null);
+    startCloudCheck(null);
     setBatch({ text });
   };
 
@@ -309,6 +356,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
   };
 
   const clearInput = () => {
+    startCloudCheck(null);
     resetStreak();
     setInputNum('');
     setPendingWin(null);
@@ -321,6 +369,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
 
   /** 掃描成功：依發票日期對獎並存檔，回傳結果給連續掃描清單 */
   const handleScanSuccess = (scanned: InvoiceData): CheckResult | null => {
+    startCloudCheck(null);
+    setPhotoWithoutQr(false);
     // 不存在的日期（例如 QR Code 內容損壞）當作沒有日期，改為比對最近兩期
     const data = { ...scanned, date: parseInvoiceDate(scanned.date) ? scanned.date : '' };
     const checks = checkAgainstPeriods(data.invoiceNumber, winningNumbersList, selectedIndex, data.date);
@@ -383,6 +433,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
     }
 
     setIsScanning(true);
+    startCloudCheck(null);
     setResults([]);
     setScannedData(null);
     setInputNum('');
@@ -407,7 +458,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
 
       // 2. 若無 QR Code：沒有金鑰就提示手動輸入
       if (!hasApiKey) {
-        setNotice({ tone: 'warn', text: '照片中找不到電子發票 QR Code。請靠近發票「左側」QR Code 重拍，或直接輸入號碼。' });
+        setNotice({ tone: 'warn', text: '照片中找不到電子發票 QR Code。請靠近發票「左側」QR Code 重拍，或直接輸入號碼。發票上沒有 QR Code 時，可以在下方啟用 AI 圖片辨識。' });
+        setPhotoWithoutQr(true);
         return;
       }
 
@@ -490,9 +542,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
             aria-label="發票號碼"
             value={inputNum}
             onChange={(e) => {
-              const value = toInvoiceDigits(e.target.value);
-              if (quickMode || pendingWin) handleQuickInput(value);
-              else handleManualCheck(value);
+              handleInputChange(e.target.value);
             }}
             onPaste={handlePaste}
             onFocus={(e) => e.currentTarget.select()}
@@ -530,15 +580,19 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
           >
             <p>
             {checkedNumber.length === 3 ? '末 3 碼' : '號碼'} <span className="font-mono font-bold">{checkedNumber}</span>：
-            {isExpiredMatch(result) ? `只和已過領獎期限的 ${result.period} 相同` : resultLabel(result)}・已記錄
+            {isExpiredMatch(result) ? `只和已過領獎期限的 ${result.period} 相同` : `${cloudNumber ? '一般獎項' : ''}${resultLabel(result)}`}・已記錄
             </p>
-            {isPlainMiss && (
+            {isPlainMiss && !cloudWon && (
               <p className="mt-0.5 text-sm">
                 比對了 {shortPeriods(results.map(item => item.period))}。{keepHint && <span className="font-bold text-amber-800">{keepHint}</span>}
               </p>
             )}
           </div>
         ) : null}
+        {typedPrefix.length === 2 && (
+          <p className="px-3 py-2.5 rounded-lg text-sm bg-blue-50 text-blue-800">字軌 <span className="font-mono font-bold">{typedPrefix}</span>，請接著輸入 8 碼；雲端發票專屬獎也會一起比對。<button type="button" onClick={clearInput} className="ml-1 py-1.5 underline font-medium">取消</button></p>
+        )}
+        {cloudNumber && <CloudCheckLine key={cloudNumber} number={cloudNumber} winningNumbersList={winningNumbersList} onWin={() => setCloudWon(true)} />}
         {fullNumberPrompt && (
           <div className={`mt-2 p-3 rounded-lg border text-sm ${fullNumberPrompt.win ? 'bg-amber-50 text-amber-900 border-amber-300' : 'bg-blue-50 text-blue-800 border-blue-200'}`}>
             <p>
@@ -635,11 +689,11 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
               </div>
             ) : (
               <div>
-                <div className="text-lg font-bold">😔 沒中獎</div>
+                <div className="text-lg font-bold">{cloudNumber ? '一般獎項沒有中' : '😔 沒中獎'}</div>
                 <div className="text-sm mt-1">
                   {result.description || (results.length > 1 ? `${results.map(item => item.period).join('、')} 皆未中獎` : "再接再厲，下一張會更好！")}
                 </div>
-                {upcoming && upcomingNotDrawn && !scannedData && (
+                {upcoming && upcomingNotDrawn && !scannedData && !cloudWon && (
                   <div className="text-sm mt-3 pt-3 border-t border-black/10">
                     {upcoming.monthsLabel}的發票請等 {formatMonthDay(upcoming.drawDate)} 開獎後再對；開獎後網站會自動幫歷史紀錄重新對獎。
                   </div>
@@ -697,8 +751,8 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
         <button type="button" onClick={() => setBatch({ text: '' })} className="block py-2 text-left text-sm text-gray-600 underline hover:text-gray-900">一次貼上多個號碼</button>
       )}
 
-      {/* AI 圖片辨識設定（正式版不內建金鑰時，使用者可填自己的金鑰） */}
-      {!hasBuiltInGeminiApiKey() && (
+      {/* AI 圖片辨識設定（正式版不內建金鑰，使用者可填自己的）。很少人需要，照片讀不到 QR Code 時才出現 */}
+      {!hasBuiltInGeminiApiKey() && (hasApiKey || photoWithoutQr || showAiSettings) && (
         <div className="text-sm text-gray-600">
           <button type="button" onClick={() => setShowAiSettings(!showAiSettings)} className="py-2 text-left underline hover:text-gray-900">
             {hasApiKey ? 'AI 圖片辨識：已啟用（修改金鑰）' : '沒有 QR Code？啟用 AI 圖片辨識（進階）'}
@@ -751,6 +805,7 @@ const CheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex, onRe
         onScanSuccess={handleScanSuccess}
         hasApiKey={hasApiKey}
         onFallbackToAi={handleFallbackToAi}
+        onPhotoWithoutQr={() => setPhotoWithoutQr(true)}
       />
     </div>
   );

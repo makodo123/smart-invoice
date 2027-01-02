@@ -44,25 +44,6 @@ describe('Gmail 對獎畫面', () => {
     expect(button.compareDocumentPosition(screen.getByText(/進階搜尋設定/)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  test('正式版已內建 Client ID：不顯示開發者設定', async () => {
-    await renderGmail('test-client.apps.googleusercontent.com', false);
-    expect(screen.queryByRole('button', { name: /開發者設定/ })).not.toBeInTheDocument();
-    expect(screen.queryByText(/redirect_uri_mismatch/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '連結 Gmail 並自動對獎' })).toBeEnabled();
-  });
-
-  test('本機開發：可展開開發者設定與排除說明', async () => {
-    await renderGmail('test-client.apps.googleusercontent.com', true);
-    fireEvent.click(screen.getByRole('button', { name: /開發者設定/ }));
-    expect(screen.getByText(/redirect_uri_mismatch/)).toBeInTheDocument();
-    expect(screen.getByText('設定 Google Client ID')).toBeInTheDocument();
-  });
-
-  test('正式版尚未設定 Client ID：仍保留開發者設定', async () => {
-    await renderGmail('', false);
-    expect(screen.getByRole('button', { name: /開發者設定/ })).toBeInTheDocument();
-  });
-
   test('進階搜尋設定預設收合', async () => {
     await renderGmail('test-client.apps.googleusercontent.com');
     const details = screen.getByText(/進階搜尋設定/).closest('details');

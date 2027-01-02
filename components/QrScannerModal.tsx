@@ -14,6 +14,8 @@ interface Props {
   onScanSuccess: (data: InvoiceData) => CheckResult | null;
   hasApiKey: boolean;
   /** AI 辨識；失敗時回傳錯誤訊息，成功回傳 null。辨識途中視窗被關閉時 isCancelled() 為 true，不記錄結果 */
+  /** 照片裡沒有 QR Code，也還沒有設定 AI 辨識 */
+  onPhotoWithoutQr?: () => void;
   onFallbackToAi?: (file: File, isCancelled: () => boolean) => Promise<string | null>;
 }
 
@@ -56,6 +58,7 @@ export const QrScannerModal: React.FC<Props> = ({
   onClose,
   onScanSuccess,
   hasApiKey,
+  onPhotoWithoutQr,
   onFallbackToAi
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -294,7 +297,8 @@ export const QrScannerModal: React.FC<Props> = ({
           onClose();
         }
       } else {
-        setHint({ text: '照片中找不到電子發票 QR Code。請靠近「左側」QR Code 重拍，或關閉視窗直接輸入號碼。', tone: 'warn' });
+        setHint({ text: '照片中找不到電子發票 QR Code。請靠近「左側」QR Code 重拍，或關閉視窗直接輸入號碼。發票上沒有 QR Code 時，關閉後可以啟用 AI 圖片辨識。', tone: 'warn' });
+        onPhotoWithoutQr?.();
       }
     } catch (err) {
       console.error(err);

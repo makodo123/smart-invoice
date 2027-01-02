@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import { WinningNumbers, CheckResult, PrizeType } from '../types';
 import { awaitingDrawOf, checkInvoice, pickBestResult, resultLabel } from '../utils/checkLogic';
 import { saveWins } from '../utils/storage';
@@ -9,7 +9,6 @@ import {
 import { CloudPrizeLists, loadCloudPrizeLists } from '../services/cloudPrizes';
 import { checkFiveHundred, CloudInvoice } from '../services/cloudFiveHundred';
 import { checkCloudPrize, CloudPrizeList, cloudWin, FIVE_HUNDRED_AMOUNT, isCloudPrize, periodOfPrefix } from '../utils/cloudPrizes';
-import { readLocal, writeLocal } from '../utils/localStore';
 import { useOnline } from '../utils/useOnline';
 import { findCandidatePeriodIndexes, findPeriodIndexForDate, getComparePeriods, getScanRange, isClaimExpired, parseInvoiceDate, SCAN_GRACE_DAYS } from '../utils/period';
 
@@ -18,12 +17,8 @@ interface Props {
   selectedIndex: number;
 }
 
-const CONFIGURED_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || '';
-/**
- * 「開發者設定」（Client ID 輸入與 redirect_uri_mismatch 排除說明）是給網站管理者的。
- * 正式版已內建 Client ID 時不顯示；本機開發或尚未設定 ID 時才顯示。
- */
-const SHOW_DEV_SETTINGS = import.meta.env.DEV || !CONFIGURED_CLIENT_ID;
+/** 由 .env.production 或 .env.local 設定；沒有設定時不開放 Gmail 對獎 */
+const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || '';
 const MAX_SCAN_MESSAGES = 200;
 
 const LOGIN_FAILURE_MESSAGES: Record<LoginFailure, string> = {
@@ -81,7 +76,6 @@ const createScan = (): Scan => {
 };
 
 const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex }) => {
-  const [clientId, setClientId] = useState('');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState('');
@@ -91,50 +85,19 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
   const [queryOverride, setQueryOverride] = useState('');
   const [labelFilter, setLabelFilter] = useState('');
   
-  // UI States
-  const [needsConfig, setNeedsConfig] = useState(false);
-  const [showHelp, setShowHelp] = useState(false);
-  const [notConfigured, setNotConfigured] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   // 本次掃描實際使用的收信日期範圍；掃描後切換期別，明細標題仍要顯示當時的範圍
   const [scannedRange, setScannedRange] = useState('');
   const online = useOnline();
   // 目前這次掃描；stopped 為 true 時在讀完手上這批信後停止
   const currentScan = useRef<Scan | null>(null);
 
-  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-
-  // A public OAuth client ID may be configured in .env.local. A manual value
-  // remains available for local experimentation without committing credentials.
-  useEffect(() => {
-    const savedId = readLocal('google_client_id');
-    const finalId = CONFIGURED_CLIENT_ID || savedId || '';
-    
-    if (finalId) {
-      // 登入元件在按下「連結 Gmail」時才初始化（那時 Google 的 script 通常已載入完成）
-      setClientId(finalId);
-    } else {
-      // 一般使用者不需要看到 Client ID 設定；開發者可展開「開發者設定」
-      setNotConfigured(true);
-    }
-  }, []);
-
   const handleLoginClick = () => {
-    if (!clientId) {
-      setNotConfigured(true);
-      return;
-    }
     setNotice(null);
-
-    // Save for future
-    if (clientId !== CONFIGURED_CLIENT_ID) {
-      writeLocal('google_client_id', clientId);
-    }
-
     try {
       initTokenClient(
-        clientId,
+        // 按下按鈕時才初始化，那時 Google 的 script 通常已載入完成
+        CLIENT_ID,
         () => {
           setNotice(null);
           setIsLoggedIn(true);
@@ -143,21 +106,13 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         (reason) => setNotice(LOGIN_FAILURE_MESSAGES[reason]),
       );
       requestAccessToken();
-      setNeedsConfig(false);
-      setShowHelp(false);
     } catch (e) {
       if (e instanceof GoogleLoginUnavailableError) {
         setNotice('無法載入 Google 登入元件。請確認網路連線，或暫時關閉擋廣告／防追蹤外掛，重新整理網頁後再試。');
         return;
       }
       console.error(e);
-      if (SHOW_DEV_SETTINGS) {
-        setNotice('Google 登入初始化失敗，請確認 Client ID 格式正確，或參考設定教學。');
-        setNeedsConfig(true);
-        setShowHelp(true);
-      } else {
-        setNotice('Google 登入啟動失敗，請重新整理網頁後再試。');
-      }
+      setNotice('Google 登入啟動失敗，請重新整理網頁後再試。');
     }
   };
 
@@ -436,26 +391,15 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
 
   return (
     <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100">
-      <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
+      <div className="mb-4">
         <h2 className="text-xl font-bold text-gray-800 flex items-center">
           <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2 text-red-500"><path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/></svg>
           Gmail 自動對獎
         </h2>
         
-        {SHOW_DEV_SETTINGS && (
-        <button
-            onClick={() => { const next = !needsConfig; setNeedsConfig(next); setShowHelp(next); }}
-            className={`flex items-center gap-1 text-xs px-2 py-1 rounded-full border transition-colors ${needsConfig ? 'bg-gray-100 text-gray-700 border-gray-300' : 'text-gray-500 border-transparent hover:text-gray-800'}`}
-            aria-expanded={needsConfig}
-            title="開發者設定（Google OAuth Client ID）"
-        >
-            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.1a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-            <span>開發者設定</span>
-        </button>
-        )}
       </div>
 
-      {notConfigured && !needsConfig && (
+      {!CLIENT_ID && (
         <p className="mb-4 text-sm text-gray-500 bg-gray-50 border border-gray-200 rounded-lg p-3">
           此網站尚未開放 Gmail 對獎。你仍可在「對獎」輸入號碼或掃描 QR Code。
         </p>
@@ -468,76 +412,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         </div>
       )}
 
-      {/* Troubleshooting Guide */}
-      {SHOW_DEV_SETTINGS && showHelp && (
-        <div className="bg-blue-50 p-5 rounded-xl mb-6 text-sm text-blue-900 border border-blue-200 animate-fade-in">
-            <h3 className="font-bold text-base mb-3 flex items-center">
-                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                如何解決 400 redirect_uri_mismatch 錯誤？
-            </h3>
-            <div className="space-y-3 pl-1">
-                <p>這個錯誤表示 Google 後台尚未允許你目前的網站網址。請依照以下步驟修復：</p>
-                <ol className="list-decimal list-inside space-y-1.5 ml-1 text-blue-800">
-                    <li>前往 <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer" className="underline font-bold hover:text-blue-600">Google Cloud Console 憑證頁面</a>。</li>
-                    <li>點擊你建立的 <strong>OAuth 2.0 Client ID</strong>。</li>
-                    <li>找到 <strong>Authorized JavaScript origins (已授權的 JavaScript 來源)</strong> 區塊。</li>
-                    <li>點擊「ADD URI (新增 URI)」並貼上以下網址（不要有斜線結尾）：</li>
-                </ol>
-                <div className="flex items-center gap-2 my-2 bg-white p-2 rounded border border-blue-200 shadow-sm max-w-md">
-                    <code className="font-mono text-blue-600 flex-grow select-all font-bold">
-                        {currentOrigin}
-                    </code>
-                     <button
-                        onClick={async () => {
-                            try {
-                                await navigator.clipboard.writeText(currentOrigin);
-                                setCopied(true);
-                                setTimeout(() => setCopied(false), 2000);
-                            } catch {
-                                setNotice('無法自動複製，請手動選取網址。');
-                            }
-                        }}
-                        className="text-xs bg-blue-100 hover:bg-blue-200 text-blue-700 px-3 py-1.5 rounded-md font-medium transition-colors"
-                     >
-                        {copied ? '已複製' : '複製'}
-                    </button>
-                </div>
-                <p className="text-xs bg-blue-100/50 p-2 rounded text-blue-700">
-                    <strong>重要提示：</strong> 設定儲存後，Google 系統通常需要 <strong>5 ~ 10 分鐘</strong> 才會生效。如果剛剛才新增，請稍後再試。
-                </p>
-            </div>
-        </div>
-      )}
-
-      {/* Config Panel */}
-      {SHOW_DEV_SETTINGS && needsConfig && (
-        <div className="bg-orange-50 p-4 rounded-xl mb-4 border border-orange-200 animate-fade-in">
-           <h3 className="text-sm font-bold text-orange-800 mb-2">設定 Google Client ID</h3>
-           <p className="text-xs text-orange-700 mb-2">請輸入 Web Application 類型的 Client ID。正式版請在 <code>.env.production</code>、本機開發請在 <code>.env.local</code> 設定 <code>VITE_GOOGLE_CLIENT_ID</code>。</p>
-           <input 
-             type="text" 
-             value={clientId}
-             onChange={(e) => setClientId(e.target.value)}
-             placeholder="例如: 123456789...apps.googleusercontent.com"
-             className="w-full p-2.5 border border-orange-300 rounded-lg text-sm mb-2 focus:ring-2 focus:ring-orange-200 outline-none"
-           />
-           <div className="flex justify-end">
-               <button 
-                 onClick={() => {
-                     setNeedsConfig(false);
-                     setShowHelp(false);
-                     writeLocal('google_client_id', clientId);
-                     if (clientId.trim()) setNotConfigured(false);
-                 }}
-                 className="text-xs bg-orange-200 hover:bg-orange-300 text-orange-800 px-4 py-1.5 rounded-lg font-medium transition-colors"
-               >
-                 儲存設定
-               </button>
-           </div>
-        </div>
-      )}
-
-      {!notConfigured && (
+      {CLIENT_ID && (
       <>
       {!online && (
         <p className="mb-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3" role="status">
@@ -702,7 +577,7 @@ const GmailCheckSection: React.FC<Props> = ({ winningNumbersList, selectedIndex 
         </div>
       )}
 
-      {!notConfigured && (
+      {CLIENT_ID && (
         <div className="mt-6 pt-4 border-t border-gray-100 space-y-3 text-sm text-gray-600">
           <ul className="space-y-1.5 list-disc pl-5">
             <li>只在你按下按鈕後讀取，最多 {MAX_SCAN_MESSAGES} 封；內容只在你的瀏覽器中處理，不會傳到其他伺服器。</li>

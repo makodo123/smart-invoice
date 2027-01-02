@@ -25,6 +25,7 @@
 - 輸入末 3 碼或完整 8 碼，比對選取的期別與前一期。
 - 「連續對獎」預設開啟：沒中只顯示一行結果，直接打下一張；末 3 碼對中時，再輸入完整 8 碼確認獎項（也可以先略過）。如果直接打了完整 8 碼，會另外用完整號碼對一次並詢問，不會漏掉中獎。
 - 沒中時會寫明比對了哪幾期，並提醒還沒開獎的發票先留著。
+- 貼上的號碼含有英文字軌時（例如 `AB12345678`），會一起比對雲端發票專屬獎；用電腦鍵盤也可以直接打字軌。
 - 可以一次貼上多個號碼（最多 200 個），例如備忘錄或訊息裡的清單，列出中獎、要確認與沒中的張數；讀不出號碼的行會列出來。含英文字軌的，可以再一起比對雲端發票專屬獎。
 - 只列出還能領獎的期別（領獎末日遇週六、週日順延到週一），新一期開獎後自動切到最新一期。
 
@@ -37,7 +38,7 @@
 - 用相機即時掃描或上傳照片，依發票日期自動選擇期別，不需要 API 金鑰；可以連續掃描一疊發票。
 - 照片同時拍到左右兩個 QR Code 時，會自動尋找左側那個。
 - 掃到會員、LINE、優惠券等其他 QR Code 時會提示，不會記錄。
-- 沒有 QR Code 的發票，可以填入自己的 Gemini API 金鑰，用 AI 辨識照片。
+- 沒有 QR Code 的發票，可以填入自己的 Gemini API 金鑰，用 AI 辨識照片；上傳的照片讀不到 QR Code 時，才會出現這個選項。
 
 ### Gmail 自動對獎
 
@@ -110,7 +111,7 @@
 | 建置工具 | Vite 8 |
 | 樣式 | Tailwind CSS（建置時產生，不使用 CDN）；深色模式的顏色集中在 `darkColors.js` |
 | QR Code／PDF | jsQR、pdf.js |
-| AI 圖片辨識（選用） | Google Gemini API |
+| AI 圖片辨識（選用） | Google Gemini API（直接呼叫，不使用 SDK） |
 | 獎號資料 | 財政部官方 RSS、雲端發票專屬獎 PDF 清單 |
 | Gmail 整合 | Google OAuth 2.0 + Gmail API |
 | 離線與加到主畫面 | Service Worker、Web App Manifest |
@@ -156,7 +157,7 @@ npm run dev
 
 Client ID 是公開資訊，可以提交進 repo；保護它的是上面的 Authorized JavaScript origins。本專案在瀏覽器內取得權杖，不使用也不需要 Client Secret。
 
-「開發者設定」（手動輸入 Client ID、`redirect_uri_mismatch` 排除說明）只在本機開發（`npm run dev`）或沒有設定 Client ID 的版本顯示；正式版已內建 Client ID，一般使用者看不到。
+登入時出現 `redirect_uri_mismatch`，表示目前的網址還沒加入第 2 步的 Authorized JavaScript origins；儲存後通常要等 5～10 分鐘才生效。沒有設定 Client ID 時，網站會顯示尚未開放 Gmail 對獎。
 
 `gmail.readonly` 屬於 Google 的受限範圍：OAuth 同意畫面為「測試中」時，只有加入「測試使用者」的帳號（上限 100 個）可以登入；要開放給所有人需通過 Google 審核。
 

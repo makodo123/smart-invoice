@@ -271,6 +271,52 @@ export const aiErrorMessage = (error: unknown): string => {
   return 'AI 辨識失敗，請重試或直接輸入號碼。';
 };
 
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent';
+const GEMINI_TIMEOUT_MS = 60_000;
+
+const GEMINI_PROMPT = '請分析這張台灣統一發票，並提取：發票號碼(8碼)、日期(YYYY/MM/DD)、總金額(數字)、商家名稱。找不到發票號碼或總金額時，該欄位填 null。';
+
+const GEMINI_CONFIG = {
+  // 只是從照片讀出號碼與金額，不需要推理；3.6 Flash 預設會用中等思考，調到最低讓掃描更快
+  thinkingConfig: { thinkingLevel: 'MINIMAL' },
+  responseMimeType: 'application/json',
+  responseSchema: {
+    type: 'OBJECT',
+    properties: {
+      invoiceNumber: { type: 'STRING', nullable: true, description: 'Invoice number: 2-letter track prefix (if printed) followed by 8 digits, e.g. AB12345678; null if not found' },
+      date: { type: 'STRING', description: 'Date in YYYY/MM/DD format' },
+      amount: { type: 'NUMBER', nullable: true, description: 'Total amount; null if not found' },
+      storeName: { type: 'STRING', description: 'Store name' },
+    },
+    required: ['invoiceNumber', 'amount'],
+  },
+};
+
+/** Gemini 回應的錯誤；status 是 HTTP 狀態碼，見 aiErrorMessage */
+class GeminiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'GeminiError';
+  }
+}
+
+/** 直接呼叫 Gemini API，回傳它產生的文字；沒有內容（例如被安全機制擋下）時是空字串 */
+const askGemini = async (jpegBase64: string): Promise<string> => {
+  const response = await fetch(GEMINI_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': getGeminiApiKey() },
+    body: JSON.stringify({
+      contents: [{ parts: [{ inlineData: { data: jpegBase64, mimeType: 'image/jpeg' } }, { text: GEMINI_PROMPT }] }],
+      generationConfig: GEMINI_CONFIG,
+    }),
+    signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new GeminiError(data?.error?.message ?? `HTTP ${response.status}`, response.status);
+  const parts: { text?: string; thought?: boolean }[] = data?.candidates?.[0]?.content?.parts ?? [];
+  return parts.filter(part => !part.thought).map(part => part.text ?? '').join('');
+};
+
 /**
  * 用 Gemini Flash 讀出發票照片的號碼、日期、金額與商家。
  * 照片中沒有發票號碼時回傳 null；連線、金鑰或用量問題會丟出錯誤（見 aiErrorMessage）。
@@ -281,38 +327,9 @@ export const analyzeInvoice = async (jpegBase64: string): Promise<InvoiceData | 
     return null;
   }
 
-  // 只有使用 AI 辨識時才載入 Gemini SDK，減少首次開啟的下載量
-  const { GoogleGenAI, ThinkingLevel, Type } = await import('@google/genai');
-  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
-
-  const response = await ai.models.generateContent({
-    model: "gemini-3.6-flash",
-    contents: {
-      parts: [
-        { inlineData: { data: jpegBase64, mimeType: 'image/jpeg' } },
-        { text: "請分析這張台灣統一發票，並提取：發票號碼(8碼)、日期(YYYY/MM/DD)、總金額(數字)、商家名稱。找不到發票號碼或總金額時，該欄位填 null。" }
-      ]
-    },
-    config: {
-      // 只是從照片讀出號碼與金額，不需要推理；3.6 Flash 預設會用中等思考，調到最低讓掃描更快
-      thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          invoiceNumber: { type: Type.STRING, nullable: true, description: "Invoice number: 2-letter track prefix (if printed) followed by 8 digits, e.g. AB12345678; null if not found" },
-          date: { type: Type.STRING, description: "Date in YYYY/MM/DD format" },
-          amount: { type: Type.NUMBER, nullable: true, description: "Total amount; null if not found" },
-          storeName: { type: Type.STRING, description: "Store name" }
-        },
-        required: ["invoiceNumber", "amount"]
-      }
-    }
-  });
-
-  const text = response.text;
+  const text = await askGemini(jpegBase64);
   if (!text) return null;
-  
+
   const data = JSON.parse(text) as Partial<InvoiceData>;
   const number = normalizeAiInvoiceNumber(data.invoiceNumber);
   if (!number) return null;

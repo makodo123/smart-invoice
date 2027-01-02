@@ -111,7 +111,8 @@ const CloudPrizeSection: React.FC<{ winningNumbersList: WinningNumbers[] }> = ({
   );
 };
 
-const CloudWin: React.FC<{ number: string; result: CheckResult }> = ({ number, result }) => {
+/** 專屬獎的中獎說明；「對獎」輸入框比對到時也使用 */
+export const CloudWin: React.FC<{ number: string; result: CheckResult }> = ({ number, result }) => {
   const claim = getClaimWindow(result.period!);
   const prize = estimateNetPrize(result.amount || 0);
   return (
